@@ -12,6 +12,8 @@ await build({
 	target: "es2022",
 	outfile: "client/web/dist/app.js",
 	logLevel: "warning",
+	alias: { crypto: "./client/web/crypto-shim.mjs" },
+	inject: ["client/web/buffer-shim.mjs"],
 })
 copyFileSync("client/web/index.html", "client/web/dist/index.html")
 console.log("built client/web/dist")

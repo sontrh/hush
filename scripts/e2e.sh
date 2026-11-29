@@ -89,8 +89,10 @@ check "m1 votes (sent by test1)" "$(call test1 100000000 Vote Vote "$P" "$O" "$N
 check "m1 cannot vote again" "$(call test1 100000000 rejected Vote "$P" "$O" "$N" "$PTS")" "already voted"
 read -r P O N PTS < <(vote_args m2 1)
 check "m2 votes" "$(call test1 100000000 Vote Vote "$P" "$O" "$N" "$PTS")" "OK!"
-read -r P O N PTS < <(vote_args m3 2)
-check "m3 votes" "$(call test1 100000000 Vote Vote "$P" "$O" "$N" "$PTS")" "OK!"
+# m3 sends from a throwaway key of its own (funded here by test1; on a testnet, by the faucet).
+burner="$(hush burner new "$WORK/m3.burner")"
+tx test1 2000000 send -to "$burner" -send 200000000ugnot >/dev/null
+check "m3 votes from a throwaway key" "$(hush vote "$WORK/m3.id" 1 2 --send "$WORK/m3.burner" 2>&1)" "sent from $burner"
 check "the tally is 0 / 2 / 1" "$(hush poll 1)" '"tally": [
     0,
     2,

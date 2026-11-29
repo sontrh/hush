@@ -9,7 +9,10 @@
     "build": "node client/build.mjs"
   },
   "dependencies": {
+    "@gnolang/gno-js-client": "^3.1.0",
+    "@gnolang/tm2-js-client": "^3.3.0",
     "@semaphore-protocol/core": "4.14.5",
+    "buffer": "^6.0.3",
     "circomlibjs": "0.1.7",
     "poseidon-lite": "0.3.0"
   },

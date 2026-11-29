@@ -4,8 +4,9 @@
 
 Starts gnodev (RPC on 127.0.0.1:36657, gnoweb on 127.0.0.1:8888) and a static server for
 client/web/dist, then in headless Chromium: creates an identity, reads its commitment, has it join
-(sent with gnokey, as a wallet would), opens a poll, makes the proof in the page, sends the vote,
-and checks the tally the page shows. Also checks that the page's gnoweb link opens the Vote form.
+(sent with gnokey, as a wallet would), opens a poll, makes a throwaway wallet in the page and
+funds it, makes the proof in the page, sends the vote from the throwaway wallet, and checks the
+tally the page shows. Also checks that the page's gnoweb link opens the Vote form.
 Needs gnodev and gnokey on PATH, a built client (npm run build) and Python Playwright.
 """
 
@@ -120,6 +121,15 @@ def main():
             chain.call("test1", 20_000_000, "CreatePoll", 1, "Pizza or pho?", "Pizza|Pho", 60)
 
             page.goto(site + "#net=local&poll=1")
+            # A throwaway wallet, funded by someone else (the faucet on a testnet), sends the vote.
+            page.get_by_text("Make a throwaway wallet").click()
+            page.wait_for_selector("#burner-balance")
+            throwaway = page.locator("#burner pre").first.inner_text().strip()
+            assert re.fullmatch(r"g1[a-z0-9]{38}", throwaway), throwaway
+            chain.tx("test1", 2_000_000, "send", "-to", throwaway, "-send", "500000000ugnot")
+            page.get_by_text("Refresh").click()
+            page.wait_for_selector('#burner-balance[data-ugnot="500000000"]', timeout=30_000)
+
             page.wait_for_selector("#option")
             page.select_option("#option", "1")
             page.get_by_text("Make my anonymous vote").click()
@@ -129,9 +139,12 @@ def main():
             vote_link = page.get_by_text("Send on gnoweb").get_attribute("href")
             if shots:
                 page.screenshot(path=str(shots / "proof.png"), full_page=True)
+            page.get_by_text("Send from my throwaway wallet").click()
+            page.wait_for_selector("#sent .ok, #sent .error", timeout=60_000)
+            sent = page.locator("#sent").inner_text()
+            print(sent)
+            assert page.locator("#sent .ok").count() == 1, sent
 
-            # Someone else (test1, never a member) sends it.
-            chain.call("test1", 100_000_000, "Vote", vote["poll"], vote["option"], vote["nullifier"], vote["points"])
             page.reload()
             page.wait_for_selector("table")
             rows = page.locator("table tr").all_inner_texts()

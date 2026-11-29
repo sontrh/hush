@@ -1,14 +1,17 @@
 // The Hush web client. It keeps the identity in this browser, reads groups and polls from the chain,
 // makes Semaphore proofs locally, and hands the transaction to gnoweb's form for the realm function
 // (sign with a wallet there) or to gnokey. Nothing secret leaves the page.
-import { Identity, commitmentOf, groupInfo, pollInfo, makeVote, voteArgs, gnokeyCall, helpLink } from "../lib.mjs"
+import { Identity, commitmentOf, groupInfo, pollInfo, makeVote, voteArgs, gnokeyCall, helpLink, newBurnerKey, burner, balanceOf, sendCall } from "../lib.mjs"
 
 const NETWORKS = {
-	onyx: { name: "Onyx testnet", rpc: "https://rpc.onyx.testnets.gno.land:443", web: "https://onyx.testnets.gno.land", chainid: "onyx-1" },
+	onyx: { name: "Onyx testnet", rpc: "https://rpc.onyx.testnets.gno.land:443", web: "https://onyx.testnets.gno.land", chainid: "onyx-1", faucet: "https://faucet.gno.land" },
 	local: { name: "Local gnodev", rpc: "http://127.0.0.1:36657", web: "http://127.0.0.1:8888", chainid: "dev" },
 }
 const REALM = "gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1"
 const STORE = "hush.identity"
+const BURNER = "hush.burner"
+const VOTE_GAS = 100_000_000 // gas wanted for a vote; it uses about 31M
+const VOTE_FEE = VOTE_GAS / 1000 // ugnot
 
 const $ = (id) => document.getElementById(id)
 const params = () => new URLSearchParams(location.hash.slice(1))
@@ -72,6 +75,47 @@ function importIdentity() {
 	}
 }
 
+// Throwaway wallet: a key in this browser that only ever sends votes, so the address that joined a
+// group never does.
+
+async function renderBurner() {
+	const n = net()
+	const key = localStorage.getItem(BURNER)
+	if (!key) {
+		show("burner",
+			el("p", {}, "A vote sent from the address you joined with would show who you are. Hush can keep a throwaway wallet in this browser that only sends votes."),
+			el("button", { class: "small", onclick: () => { localStorage.setItem(BURNER, newBurnerKey()); route() } }, "Make a throwaway wallet"))
+		return
+	}
+	const wallet = await burner(n.rpc, key)
+	const address = await wallet.getAddress()
+	const ugnot = await balanceOf(n.rpc, address).catch(() => 0)
+	const parts = [
+		el("p", {}, "Throwaway wallet:"),
+		codeBlock(address),
+		el("p", { id: "burner-balance", "data-ugnot": String(ugnot) }, `Balance ${(ugnot / 1e6).toFixed(2)} GNOT; a vote costs ${(VOTE_FEE / 1e6).toFixed(2)}. `,
+			n.faucet ? el("a", { href: n.faucet, target: "_blank", rel: "noopener" }, "Get test GNOT from the faucet") : "",
+			" ", el("button", { class: "small", onclick: () => route() }, "Refresh")),
+		el("p", { class: "warn" }, "Fund it from the faucet, not from your own address, and never join a group with it. Votes sent from the same throwaway wallet can be linked to each other, though not to you."),
+	]
+	show("burner", ...parts)
+}
+
+async function sendFromBurner(v) {
+	const n = net()
+	$("send").disabled = true
+	show("sent", el("p", {}, "Sending from the throwaway wallet…"))
+	try {
+		const wallet = await burner(n.rpc, localStorage.getItem(BURNER))
+		const res = await sendCall(wallet, REALM, "Vote", voteArgs(v), VOTE_GAS)
+		show("sent", el("p", { class: "ok" }, `Vote counted (transaction ${res.hash}).`))
+		setTimeout(() => route(), 1500)
+	} catch (e) {
+		show("sent", el("p", { class: "error" }, "Not sent: " + e.message))
+		$("send").disabled = false
+	}
+}
+
 // Group and poll
 
 async function renderGroup(gid) {
@@ -122,12 +166,18 @@ async function prove(pid) {
 		const v = await makeVote(identity(), n.rpc, REALM, pid, option)
 		const secs = ((performance.now() - t) / 1000).toFixed(1)
 		const args = { pollID: String(v.poll), option: String(v.option), nullifier: v.nullifier, points: v.points }
+		const funded = Number($("burner-balance")?.dataset.ugnot || 0) >= VOTE_FEE
 		show("proof",
 			el("p", { class: "ok" }, `Proof made in ${secs} s. It shows you are a member and fixes your vote; it does not show who you are.`),
-			el("p", { class: "warn" }, "Send it from an address that is not the one you joined with, or ask someone to send it for you: the proof is all the realm checks, so anyone can send it, and nobody can change the vote inside."),
-			el("a", { class: "button", href: helpLink(n.web, REALM, "Vote", args), target: "_blank", rel: "noopener" }, "Send on gnoweb"),
-			codeBlock(gnokeyCall(REALM, "Vote", voteArgs(v), { chainid: n.chainid, remote: n.rpc })),
-			el("details", {}, el("summary", {}, "Vote as JSON (for a relayer)"), codeBlock(JSON.stringify(v))))
+			funded
+				? el("div", {}, el("button", { id: "send", onclick: () => sendFromBurner(v) }, "Send from my throwaway wallet"), el("div", { id: "sent" }))
+				: el("p", { class: "warn" }, "Fund your throwaway wallet above to send it from there, or send it another way below."),
+			el("details", {}, el("summary", {}, "Other ways to send it"),
+				el("p", {}, "Anyone can send a vote: the proof is all the realm checks, and nobody can change the option inside. Do not send it from the address you joined with."),
+				el("a", { class: "button", href: helpLink(n.web, REALM, "Vote", args), target: "_blank", rel: "noopener" }, "Send on gnoweb"),
+				codeBlock(gnokeyCall(REALM, "Vote", voteArgs(v), { chainid: n.chainid, remote: n.rpc })),
+				el("p", {}, "As JSON, for someone who sends it for you:"),
+				codeBlock(JSON.stringify(v))))
 		$("proof").dataset.vote = JSON.stringify(v)
 	} catch (e) {
 		show("proof", el("p", { class: "error" }, e.message))
@@ -138,6 +188,7 @@ async function prove(pid) {
 
 async function route() {
 	renderIdentity()
+	renderBurner().catch((e) => show("burner", el("p", { class: "error" }, "Throwaway wallet: " + e.message)))
 	const q = params()
 	$("network").textContent = net().name
 	try {

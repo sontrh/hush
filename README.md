@@ -33,8 +33,8 @@ including the realm, learns which member voted for what.
    about where in the tree its member sits.
 
 Anyone can send a vote: the proof, not the sender, decides who may vote, and nobody can change the
-option inside it. So a voter who wants to hide even their address sends it from an address they did
-not join with, or asks someone else to send it.
+option inside it. So the vote never has to come from the address that joined: the web client keeps
+a throwaway wallet in the browser, funded from the faucet, that only ever sends votes.
 
 ## For other realms
 
@@ -87,10 +87,11 @@ Gas in real transactions (local chain, gno v1.8.0-rc.1, the Onyx version):
 
 ## Try it
 
-On the web: open the client, create an identity, join a group from its page, and vote in a poll. The
-client makes the proof in the browser (about a second; the first time it also downloads the
-Semaphore keys) and opens the realm's form on gnoweb with the arguments filled in, to sign with a
-wallet, or prints the gnokey command.
+On the web: open the client, create an identity, join a group from its page, make a throwaway
+wallet and fund it from the faucet, and vote in a poll. The client makes the proof in the browser
+(about a second; the first time it also downloads the Semaphore keys) and sends it from the
+throwaway wallet. It can also open the realm's form on gnoweb with the arguments filled in, or print
+the gnokey command, for a vote someone else sends.
 
 On the command line:
 
@@ -99,6 +100,8 @@ npm ci
 node client/cli.mjs identity new me.id                  # prints your commitment
 node client/cli.mjs poll 1                              # the poll, its options and tally
 node client/cli.mjs vote me.id 1 0 --key mykey --chainid onyx-1   # prints the gnokey command
+node client/cli.mjs burner new spare.key                # a throwaway key; fund it from the faucet
+node client/cli.mjs vote me.id 1 0 --send spare.key     # prove and send from the throwaway key
 ```
 
 ## Tests
@@ -118,15 +121,19 @@ make web-e2e    # the web client in headless Chromium against a local chain
   later group root, and a member who joined after the poll opened are all refused.
 - `make e2e`: three members join from their own addresses, an account that never joined sends all
   three votes, a repeated vote is refused, and the tally is right.
-- `make web-e2e`: identity, join, proof in the page, vote, tally, and the gnoweb form link.
+- `make e2e` also sends one vote from a throwaway key with the JavaScript signer the web client uses.
+- `make web-e2e`: identity, join, throwaway wallet, proof in the page, vote sent from the throwaway
+  wallet, tally, and the gnoweb form link.
 
 CI runs all of it on every push.
 
 ## Limits
 
 - **Trusted setup.** Proofs are checked with the keys of the Semaphore v4 trusted-setup ceremony.
-- **Sender address.** The chain shows who sent each Vote transaction. Hush hides which member voted,
-  not which address paid the gas; send from an address you did not join with, or through someone else.
+- **Sender address.** The chain shows which address sent each Vote. Send from the throwaway wallet
+  (or have someone else send), never from the address you joined with. Votes sent from one throwaway
+  wallet can be linked to each other, though not to a member; fund it from the faucet, not from your
+  own address.
 - **Open groups** are limited to one commitment per address, which does not stop one person with many
   addresses. Use a closed group when that matters.
 - **No removal.** Groups only grow; a poll's snapshot fixes who may vote in it.

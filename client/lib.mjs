@@ -1,6 +1,8 @@
 // Shared by the Hush command line (cli.mjs) and the web client (web/main.mjs): read a poll from
 // the chain, rebuild its group, make the Semaphore proof, and format the Vote arguments.
 import { Identity, Group, generateProof } from "@semaphore-protocol/core"
+import { GnoWallet, GnoJSONRPCProvider } from "@gnolang/gno-js-client"
+import { TransactionEndpoint } from "@gnolang/tm2-js-client"
 
 export { Identity }
 
@@ -78,4 +80,30 @@ export function gnokeyCall(realm, func, args, { key = "<key>", chainid = "<chain
 export function helpLink(web, realm, func, params) {
 	const q = Object.entries(params).map(([k, v]) => `&${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("")
 	return `${web.replace(/\/$/, "")}${realm.replace(/^gno\.land/, "")}$help&func=${func}${q}`
+}
+
+// A throwaway wallet: a key used only to pay for sending votes, so that the address that joined a
+// group never sends a vote. Its private key is 32 random bytes in hex.
+export const newBurnerKey = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("")
+
+export async function burner(rpc, keyHex) {
+	const key = Uint8Array.from(keyHex.match(/../g).map((h) => parseInt(h, 16)))
+	const wallet = await GnoWallet.fromPrivateKey(key)
+	wallet.connect(await GnoJSONRPCProvider.create(rpc))
+	return wallet
+}
+
+// balanceOf returns an address's ugnot balance.
+export async function balanceOf(rpc, address) {
+	const out = await abciQuery(rpc, `bank/balances/${address}`, "")
+	const m = out.match(/(\d+)ugnot/)
+	return m ? Number(m[1]) : 0
+}
+
+// sendCall signs a call to the realm with wallet and waits for it to be committed. It throws with
+// the chain's message if the call fails.
+export async function sendCall(wallet, realm, func, args, gas = 100_000_000) {
+	const res = await wallet.callMethod(realm, func, args, TransactionEndpoint.BROADCAST_TX_COMMIT, undefined, undefined,
+		{ gas_wanted: BigInt(gas), gas_fee: `${Math.ceil(gas / 1000)}ugnot` })
+	return res
 }
