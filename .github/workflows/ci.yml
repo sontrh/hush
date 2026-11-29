@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # gno, gnokey and gnodev at the version the Onyx testnet runs.
+      - uses: actions/cache@v4
+        with:
+          path: .tools
+          key: gno-tools-${{ runner.os }}-${{ hashFiles('scripts/tools.sh') }}
+      - name: Build the Gno toolchain
+        run: if [ ! -x .tools/bin/gnodev ]; then make tools; fi
+
+      - run: make lint
+      - run: make test
+      - name: Constants match the reference libraries
+        run: make generated
+
+      # Real transactions on a throwaway local chain.
+      - name: End-to-end test
+        run: make e2e
+      - name: Browser test of the web client
+        run: |
+          pip install playwright==1.58.0
+          python -m playwright install --with-deps chromium
+          make web-e2e

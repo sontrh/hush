@@ -1,0 +1,142 @@
+# Hush
+
+Anonymous polls for groups on gno.land. Members prove with a zero-knowledge proof that they are in the
+group, without saying who they are, and each member votes once per poll.
+
+- Web client: https://sontrh.github.io/hush/
+- Realm on the Onyx testnet: `gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1` (see [Deployment](#deployment))
+
+## Why
+
+Everything on gno.land is tied to an address: a GovDAO vote, a board post, a poll answer. That is
+right for governance, and wrong for a team retro, a salary survey or a "should we ship on Friday?":
+people answer differently when everyone can see who said what.
+
+Hush brings [Semaphore](https://semaphore.pse.dev) to gno.land. A member proves "my identity is one
+of this group's members, and this is my one vote" and the realm checks the proof on chain. Nobody,
+including the realm, learns which member voted for what.
+
+## How it works
+
+1. **Identity.** A member makes a Semaphore identity in the browser. Its secret stays there; the
+   chain only ever sees its *commitment*, a hash of the public key.
+2. **Group.** Commitments go into a group, an append-only Merkle tree (zk-kit's LeanIMT, hashed with
+   Poseidon) that the realm builds on chain. In an open group anyone joins once per address; in a
+   closed group the admin adds members.
+3. **Poll.** A poll takes a snapshot of its group's root when it opens, so only the members at that
+   moment can vote, and joining later cannot stuff the poll.
+4. **Vote.** The member's browser makes a Semaphore proof that their commitment is in the snapshot,
+   bound to the option they chose and to the poll. It comes with a *nullifier*, which is the same
+   every time one identity votes in one poll and unrelated across polls. The realm verifies the proof
+   with the native BN254 pairing, refuses a nullifier it has seen, and counts the vote. Every proof
+   for a poll is made at the same tree depth, fixed when the poll opens, so a proof says nothing
+   about where in the tree its member sits.
+
+Anyone can send a vote: the proof, not the sender, decides who may vote, and nobody can change the
+option inside it. So a voter who wants to hide even their address sends it from an address they did
+not join with, or asks someone else to send it.
+
+## For other realms
+
+The three packages are general and independent of the poll realm:
+
+| Package | What it is |
+|---|---|
+| `p/.../hush/poseidon/v1` | circomlib's Poseidon hash (2 inputs), equal to circomlibjs `poseidon2` |
+| `p/.../hush/leanimt/v1` | the LeanIMT Merkle tree that a Semaphore group is |
+| `p/.../hush/semaphore/v1` | verification of Semaphore v4 proofs (tree depths 1 to 32) |
+
+Any realm can add anonymous actions with them: keep a `leanimt.Tree` of members, choose a scope per
+action, fix the depth proofs must use, and accept a proof once per nullifier:
+
+```go
+depth := members.Depth() // the same for every prover: a shorter proof would point at its member
+if depth < 1 {
+	depth = 1
+}
+proof := semaphore.Proof{Depth: depth, Root: members.Root(), Nullifier: n, Message: msg, Scope: scope, Points: pts}
+if err := semaphore.Verify(proof); err != nil || used[string(n)] {
+	panic("not a member, or already done")
+}
+used[string(n)] = true
+```
+
+## Making Poseidon affordable
+
+Semaphore's tree uses Poseidon, which is built from 256-bit modular multiplications. Written in plain
+Gno, one multiplication costs about 770k gas and one hash 672M gas, more than a fifth of a block.
+Hush never multiplies in Gno code. It uses the native `crypto/modexp` for all the arithmetic:
+
+- the S-box `x^5 mod p` is one `ModExp(x, 5, p)`;
+- a product `y·s` is the middle 64-byte window of the exact square `(y·2^512 + s)^2`, taken
+  modulo `2^1536` so nothing wraps;
+- a sum is one `ModExp(concat(slots), 1, p)`: each 64-byte slot of a concatenation counts `ρ^k`
+  times (`ρ = 2^512 mod p`), so the stored multipliers are divided by `ρ^k` in advance.
+
+With circomlib's sparse partial rounds that is 45.6M gas per hash, 15 times less. The constants are
+generated from circomlibjs by [`tools/gen_poseidon.py`](tools/gen_poseidon.py), which first checks the
+scheme against circomlib's reference permutation.
+
+Gas in real transactions (local chain, gno v1.8.0-rc.1, the Onyx version):
+
+| Transaction | Gas |
+|---|---:|
+| Join a group (one hash per tree level that changes; at most ⌈log2 n⌉) | ~56M per hash |
+| Open a poll | 7.8M |
+| Vote (verify the proof, record the nullifier) | 31M |
+
+## Try it
+
+On the web: open the client, create an identity, join a group from its page, and vote in a poll. The
+client makes the proof in the browser (about a second; the first time it also downloads the
+Semaphore keys) and opens the realm's form on gnoweb with the arguments filled in, to sign with a
+wallet, or prints the gnokey command.
+
+On the command line:
+
+```sh
+npm ci
+node client/cli.mjs identity new me.id                  # prints your commitment
+node client/cli.mjs poll 1                              # the poll, its options and tally
+node client/cli.mjs vote me.id 1 0 --key mykey --chainid onyx-1   # prints the gnokey command
+```
+
+## Tests
+
+```sh
+make tools      # gno, gnokey and gnodev at the Onyx version, in .tools/
+npm ci
+make test       # unit tests of the packages and the realm
+make e2e        # real transactions on a local gnodev chain
+make web-e2e    # the web client in headless Chromium against a local chain
+```
+
+- Poseidon is checked against circomlibjs on random inputs; the tree against the roots
+  `@semaphore-protocol/group` computes after each of 20 insertions; the verifier against real proofs
+  from `@semaphore-protocol/core` at depths 1 to 5, and against tampered ones.
+- The realm tests vote with real proofs: a double vote, a proof for another option, another poll or a
+  later group root, and a member who joined after the poll opened are all refused.
+- `make e2e`: three members join from their own addresses, an account that never joined sends all
+  three votes, a repeated vote is refused, and the tally is right.
+- `make web-e2e`: identity, join, proof in the page, vote, tally, and the gnoweb form link.
+
+CI runs all of it on every push.
+
+## Limits
+
+- **Trusted setup.** Proofs are checked with the keys of the Semaphore v4 trusted-setup ceremony.
+- **Sender address.** The chain shows who sent each Vote transaction. Hush hides which member voted,
+  not which address paid the gas; send from an address you did not join with, or through someone else.
+- **Open groups** are limited to one commitment per address, which does not stop one person with many
+  addresses. Use a closed group when that matters.
+- **No removal.** Groups only grow; a poll's snapshot fixes who may vote in it.
+- **Cost of joining** grows with the logarithm of the group size: about 0.07 GNOT per tree level hashed at
+  Onyx's starting gas price.
+
+## Deployment
+
+To be filled in once the packages are live on Onyx.
+
+## License
+
+MIT

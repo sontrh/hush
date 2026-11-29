@@ -1,0 +1,5 @@
+.notes/
+node_modules/
+.tools
+client/web/dist/
+__pycache__/

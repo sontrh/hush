@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hush: anonymous polls on gno.land</title>
+<style>
+	:root { --fg: #1d1d1f; --muted: #6e6e73; --line: #d9d9de; --accent: #3a3aa8; --bg: #fbfbfd; --ok: #1f7a3a; --warn: #8a5a00; --err: #b3261e; }
+	@media (prefers-color-scheme: dark) { :root { --fg: #ececf1; --muted: #a1a1aa; --line: #3a3a40; --accent: #9d9dff; --bg: #141416; --ok: #6fd08c; --warn: #f0c060; --err: #ff8a80; } }
+	* { box-sizing: border-box; }
+	body { margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); }
+	main { max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+	header h1 { margin: 0; font-size: 1.6rem; letter-spacing: -0.01em; }
+	header p { margin: 0.25rem 0 0; color: var(--muted); }
+	section { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: 1rem; }
+	h2 { font-size: 1.15rem; margin: 0 0 0.5rem; }
+	.label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 0.5rem; }
+	button, .button { display: inline-block; font: inherit; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); padding: 0.45rem 0.9rem; border-radius: 6px; cursor: pointer; text-decoration: none; margin: 0.25rem 0.5rem 0.25rem 0; }
+	button:disabled { opacity: 0.5; cursor: wait; }
+	button.small { font-size: 0.85rem; padding: 0.2rem 0.6rem; background: transparent; color: var(--accent); }
+	button.danger { border-color: var(--err); color: var(--err); }
+	.code { position: relative; margin: 0.5rem 0; }
+	.code pre { margin: 0; padding: 0.6rem 4.5rem 0.6rem 0.75rem; border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; font: 0.8rem/1.45 ui-monospace, Menlo, monospace; }
+	.code button { position: absolute; top: 0.3rem; right: 0.3rem; margin: 0; }
+	table { border-collapse: collapse; width: 100%; margin: 0.75rem 0; }
+	td { padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--line); }
+	td.num { text-align: right; width: 4rem; font-variant-numeric: tabular-nums; }
+	td:last-child { width: 45%; }
+	.bar { display: block; height: 0.6rem; border-radius: 3px; background: var(--accent); min-width: 2px; }
+	select, textarea { font: inherit; padding: 0.4rem; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+	textarea { width: 100%; }
+	.ok { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--err); }
+	details { margin: 0.5rem 0; } summary { cursor: pointer; color: var(--muted); }
+	footer { margin-top: 2.5rem; color: var(--muted); font-size: 0.85rem; }
+	footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+	<header>
+		<h1>Hush</h1>
+		<p>Anonymous polls on gno.land: prove you are in the group, not who you are. <span id="network"></span></p>
+	</header>
+	<section>
+		<p class="label">Your identity</p>
+		<div id="identity"></div>
+	</section>
+	<section>
+		<div id="view"></div>
+	</section>
+	<footer>
+		Proofs are Semaphore v4 zero-knowledge proofs, made in this browser and checked by the realm on chain.
+		<a href="https://github.com/sontrh/hush">Source</a>.
+	</footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,157 @@
+"""Browser end-to-end run of the web client against a local gnodev chain.
+
+    python scripts/web_e2e.py [--shots DIR]
+
+Starts gnodev (RPC on 127.0.0.1:36657, gnoweb on 127.0.0.1:8888) and a static server for
+client/web/dist, then in headless Chromium: creates an identity, reads its commitment, has it join
+(sent with gnokey, as a wallet would), opens a poll, makes the proof in the page, sends the vote,
+and checks the tally the page shows. Also checks that the page's gnoweb link opens the Vote form.
+Needs gnodev and gnokey on PATH, a built client (npm run build) and Python Playwright.
+"""
+
+import argparse
+import functools
+import http.server
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+NS = "g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx"
+REALM = f"gno.land/r/{NS}/hush/v1"
+RPC = "http://127.0.0.1:36657"
+SITE_PORT = 38080
+TEST1 = ("source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate "
+         "oppose farm nothing bullet exhibit title speed wink action roast")
+
+
+def run(*args, stdin="", env=None):
+    return subprocess.run(args, input=stdin, capture_output=True, text=True, env=env).stdout
+
+
+class Chain:
+    def __init__(self, work):
+        self.home = str(work / "gnohome")
+        self.env = dict(os.environ, GNOHOME=self.home)
+        log = open(work / "gnodev.log", "w")
+        self.dev = subprocess.Popen(["gnodev", "local", "-no-watch", "-node-rpc-listener", "127.0.0.1:36657",
+                                     "-web-listener", "127.0.0.1:8888"], cwd=ROOT / "gno", stdout=log, stderr=log)
+        for _ in range(60):
+            try:
+                urllib.request.urlopen(RPC + "/status", timeout=2)
+                break
+            except OSError:
+                time.sleep(2)
+        run("gnokey", "add", "test1", "-recover", "-insecure-password-stdin", "-home", self.home, stdin=TEST1 + "\n\n\n")
+
+    def key(self, name):
+        run("gnokey", "add", name, "-insecure-password-stdin", "-home", self.home, stdin="\n\n")
+        out = run("gnokey", "list", "-home", self.home)
+        addr = re.search(rf" {name} \(local\) - addr: (g1[a-z0-9]+)", out).group(1)
+        self.tx("test1", 2_000_000, "send", "-to", addr, "-send", "1000000000ugnot")
+
+    def tx(self, key, gas, *args):
+        return run("gnokey", "maketx", *args, "-gas-fee", f"{gas // 1000 + 1}ugnot", "-gas-wanted", str(gas), "-broadcast",
+                   "-chainid", "dev", "-remote", RPC, "-insecure-password-stdin", "-home", self.home, key, stdin="\n")
+
+    def call(self, key, gas, func, *args):
+        a = [x for arg in args for x in ("-args", str(arg))]
+        out = self.tx(key, gas, "call", "-pkgpath", REALM, "-func", func, *a)
+        if "OK!" not in out:
+            raise SystemExit(f"{func} failed:\n{out[-1500:]}")
+        return out
+
+    def stop(self):
+        self.dev.terminate()
+
+
+def serve():
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    handler = functools.partial(Quiet, directory=str(ROOT / "client/web/dist"))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", SITE_PORT), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--shots", help="save screenshots here")
+    a = ap.parse_args()
+    shots = pathlib.Path(a.shots) if a.shots else None
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+    work = pathlib.Path(tempfile.mkdtemp())
+    chain = Chain(work)
+    srv = serve()
+    site = f"http://127.0.0.1:{SITE_PORT}/"
+    try:
+        chain.call("test1", 20_000_000, "CreateGroup", "Gnome Tavern", "true")
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 900, "height": 1000})
+            page.goto(site + "#net=local&group=1")
+            page.get_by_text("Create an identity").click()
+            commitment = page.locator("#identity pre").first.inner_text().strip()
+            assert re.fullmatch(r"[0-9a-f]{64}", commitment), commitment
+            join_link = page.get_by_text("Join on gnoweb").get_attribute("href")
+            assert f"func=Join&groupID=1&commitment={commitment}" in join_link, join_link
+            if shots:
+                page.screenshot(path=str(shots / "group.png"), full_page=True)
+
+            # The member joins from their own address; two more members join from theirs.
+            chain.key("member")
+            chain.call("member", 500_000_000, "Join", 1, commitment)
+            for i in (1, 2):
+                chain.key(f"m{i}")
+                other = run("node", str(ROOT / "client/cli.mjs"), "identity", "new", str(work / f"m{i}.id")).strip()
+                chain.call(f"m{i}", 500_000_000, "Join", 1, other)
+            chain.call("test1", 20_000_000, "CreatePoll", 1, "Pizza or pho?", "Pizza|Pho", 60)
+
+            page.goto(site + "#net=local&poll=1")
+            page.wait_for_selector("#option")
+            page.select_option("#option", "1")
+            page.get_by_text("Make my anonymous vote").click()
+            page.wait_for_selector("#proof .ok", timeout=120_000)
+            print(page.locator("#proof .ok").inner_text())
+            vote = json.loads(page.locator("#proof").get_attribute("data-vote"))
+            vote_link = page.get_by_text("Send on gnoweb").get_attribute("href")
+            if shots:
+                page.screenshot(path=str(shots / "proof.png"), full_page=True)
+
+            # Someone else (test1, never a member) sends it.
+            chain.call("test1", 100_000_000, "Vote", vote["poll"], vote["option"], vote["nullifier"], vote["points"])
+            page.reload()
+            page.wait_for_selector("table")
+            rows = page.locator("table tr").all_inner_texts()
+            assert rows[1].split("\t")[:2] == ["Pho", "1"], rows
+            if shots:
+                page.screenshot(path=str(shots / "tally.png"), full_page=True)
+
+            # The gnoweb link opens the realm's Vote form with the values filled in.
+            page.goto(vote_link)
+            page.wait_for_load_state("networkidle")
+            body = page.content()
+            assert vote["nullifier"] in body, "the gnoweb form does not carry the nullifier"
+            if shots:
+                page.screenshot(path=str(shots / "gnoweb-vote.png"), full_page=True)
+            browser.close()
+        print("web e2e: all checks passed")
+    finally:
+        srv.shutdown()
+        chain.stop()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

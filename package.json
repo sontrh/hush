@@ -1,0 +1,19 @@
+{
+  "name": "hush",
+  "private": true,
+  "type": "module",
+  "description": "Anonymous polls on gno.land with Semaphore proofs",
+  "license": "MIT",
+  "scripts": {
+    "fixtures": "node tools/fixtures.mjs gno g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx",
+    "build": "node client/build.mjs"
+  },
+  "dependencies": {
+    "@semaphore-protocol/core": "4.14.5",
+    "circomlibjs": "0.1.7",
+    "poseidon-lite": "0.3.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
