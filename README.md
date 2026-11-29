@@ -4,7 +4,8 @@ Anonymous polls for groups on gno.land. Members prove with a zero-knowledge proo
 group, without saying who they are, and each member votes once per poll.
 
 - Web client: https://sontrh.github.io/hush/
-- Realm on the Onyx testnet: `gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1` (see [Deployment](#deployment))
+- Realm on the Onyx testnet: [`gno.land/r/g1zjumag…/hush/v1`](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1)
+- A live poll with anonymous votes: [What should the tavern pour on Friday?](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1:poll/1)
 
 ## Why
 
@@ -142,7 +143,19 @@ CI runs all of it on every push.
 
 ## Deployment
 
-To be filled in once the packages are live on Onyx.
+Live on the Onyx testnet (`onyx-1`) since 2026-11-29, published with
+[`scripts/deploy-onyx.sh`](scripts/deploy-onyx.sh):
+
+| Path | Deploy gas | Storage |
+|---|---:|---:|
+| [`p/g1zjumag…/hush/poseidon/v1`](https://onyx.testnets.gno.land/p/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/poseidon/v1) | 103M | 32 KB |
+| [`p/g1zjumag…/hush/leanimt/v1`](https://onyx.testnets.gno.land/p/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/leanimt/v1) | 12M | 3 KB |
+| [`p/g1zjumag…/hush/semaphore/v1`](https://onyx.testnets.gno.land/p/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/semaphore/v1) | 57M | 68 KB |
+| [`r/g1zjumag…/hush/v1`](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1) | 37M | 33 KB |
+
+The demo on Onyx: the open group *Gnome Tavern* with three members, each of whom joined from their
+own address, and poll 1, where two of them have voted from throwaway wallets. The Join transactions
+used 56M and 58M gas, opening the poll 8M.
 
 ## License
 
