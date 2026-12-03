@@ -94,7 +94,7 @@ Gas in real transactions (local chain, gno v1.8.0-rc.1, the Onyx version):
 | Transaction | Gas |
 |---|---:|
 | Join a group (one hash per tree level that changes; at most ⌈log2 n⌉) | ~56M per hash |
-| Open a poll (now, or set to start later) | 7.7M, 6.4M |
+| Open a poll (now, or set to start later) | 7.8M |
 | Vote (verify the proof, record the nullifier) | 31M |
 
 ## Try it
@@ -153,24 +153,30 @@ CI runs all of it on every push.
 - **No removal.** Groups only grow; a poll's snapshot fixes who may vote in it.
 - **Join times are public.** Joins are transactions, so anyone can see who joined before a poll
   started; the proof still hides which of them voted for what.
-- **Cost of joining** grows with the logarithm of the group size: about 0.07 GNOT per tree level hashed at
-  Onyx's starting gas price.
+- **Cost of joining** on Onyx: about 0.06 GNOT of gas per tree level hashed (at most ⌈log2 n⌉),
+  plus a storage deposit for the new tree nodes and records, 0.6 to 1.5 GNOT for the demo's joins.
+  A vote stores only its nullifier.
 
 ## Deployment
 
 Live on the Onyx testnet (`onyx-1`) since 2026-11-29, published with
-[`scripts/deploy-onyx.sh`](scripts/deploy-onyx.sh):
+[`scripts/deploy-onyx.sh`](scripts/deploy-onyx.sh). Realm v2, which adds polls that start later,
+replaced v1 on 2026-12-03; v1 and its demo poll stay on chain, and the web client still opens them
+from v1's links.
 
 | Path | Deploy gas | Storage |
 |---|---:|---:|
 | [`p/g1zjumag…/hush/poseidon/v1`](https://onyx.testnets.gno.land/p/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/poseidon/v1) | 103M | 32 KB |
 | [`p/g1zjumag…/hush/leanimt/v1`](https://onyx.testnets.gno.land/p/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/leanimt/v1) | 12M | 3 KB |
 | [`p/g1zjumag…/hush/semaphore/v1`](https://onyx.testnets.gno.land/p/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/semaphore/v1) | 57M | 68 KB |
-| [`r/g1zjumag…/hush/v1`](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1) | 37M | 33 KB |
+| [`r/g1zjumag…/hush/v2`](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v2) | 49M | 37 KB |
+| [`r/g1zjumag…/hush/v1`](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1) (first version) | 37M | 33 KB |
 
-The demo on Onyx: the open group *Gnome Tavern* with three members, each of whom joined from their
-own address, and poll 1, where two of them have voted from throwaway wallets. The Join transactions
-used 56M and 58M gas, opening the poll 8M.
+The demo on realm v2: the open group *Gnome Tavern*, which three members joined from their own
+addresses (Join used 9M, 57M and 60M gas: no hash for the first member, then one and two levels),
+poll 1, where they voted from throwaway wallets, and poll 2, *What should Hush build next?*, set to
+start on 2026-12-10 at 23:59 UTC for everyone who joins the group before then. Opening each poll
+used 7.8M gas.
 
 ## License
 
