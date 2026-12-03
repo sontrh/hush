@@ -68,9 +68,10 @@ const rand = () => {
 		"type vector struct {\n\tdepth                           int\n\troot, nullifier, message, scope string\n\tpoints                          [8]string\n}\n\n" +
 		"// Proofs from @semaphore-protocol/core for groups of 1, 2, 3, 5, 9 and 17 members (message 1), at the groups' depths 1 to 5.\nvar vectors = []vector{\n" + rows.join("\n") + "\n}\n")
 }
-// realm: five members join group 1, poll 1 opens on them, a sixth member joins afterwards
+// realm: five members join group 1, poll 1 opens on them, a sixth member joins afterwards.
+// Poll 3 is set to start later in group 3: three members join before it starts, a fourth after.
 {
-	const realm = `gno.land/r/${ns}/hush/v1`
+	const realm = `gno.land/r/${ns}/hush/v2`
 	const scope = (id) => BigInt("0x" + createHash("sha256").update(`${realm}/poll/${id}`).digest("hex"))
 	const ids = Array.from({ length: 6 }, (_, i) => new Identity(`hush-realm-${i}`))
 	const snapshot = new Group(ids.slice(0, 5).map((id) => id.commitment))
@@ -86,12 +87,15 @@ const rand = () => {
 		["dave_poll2", await vote(3, snapshot, 0, 2)],    // made for another poll's scope
 		["erin_later_root", await vote(4, later, 0, 1)],  // made for the group after the sixth member joined
 		["frank_not_in_snapshot", await vote(5, later, 0, 1)],
+		["gina_scheduled", await vote(2, new Group(ids.slice(0, 3).map((id) => id.commitment)), 1, 3)],
+		["hal_after_start", await vote(3, new Group(ids.slice(0, 4).map((id) => id.commitment)), 0, 3)],
 	]
-	writeFileSync(join(gnoDir, "r", ns, "hush", "v1", "vectors_test.gno"),
+	writeFileSync(join(gnoDir, "r", ns, "hush", "v2", "vectors_test.gno"),
 		header("hush") +
 		"type proofArgs struct {\n\tnullifier string\n\tpoints    string\n}\n\n" +
 		`// Identity commitments of six members, in the order they join group 1.\nvar commitments = []string{${ids.map((id) => `"${hex(id.commitment)}"`).join(", ")}}\n\n` +
 		`// The root of the first five, which poll 1 snapshots.\nconst snapshotRoot = "${hex(snapshot.root)}"\n\n` +
+		`// The root of the first three, which poll 3 snapshots.\nconst scheduledRoot = "${hex(new Group(ids.slice(0, 3).map((id) => id.commitment)).root)}"\n\n` +
 		"// Proofs from @semaphore-protocol/core for poll 1 unless the name says otherwise.\nvar proofs = map[string]proofArgs{\n" +
 		cases.map(([k, v]) => `\t"${k}": ${v},`).join("\n") + "\n}\n")
 }

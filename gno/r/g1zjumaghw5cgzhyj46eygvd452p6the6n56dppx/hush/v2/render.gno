@@ -58,7 +58,7 @@ func renderGroup(g *group) string {
 	b.WriteString("# " + escape(g.name) + "\n\n")
 	b.WriteString("Group " + utoa(g.id) + ": " + strconv.Itoa(g.tree.Size()) + " members, " + kind(g) + ", admin " + g.admin.String() + ".\n\n")
 	if g.open {
-		b.WriteString("Join with the [Hush client](" + ClientURL + "#group=" + utoa(g.id) + "): it makes your identity in the browser and sends only its commitment. An open group takes one commitment per address, which does not stop one person with many addresses; for one person, one vote, use a group whose admin adds the members.\n\n")
+		b.WriteString("Join with the [Hush client](" + ClientURL + "#v=2&group=" + utoa(g.id) + "): it makes your identity in the browser and sends only its commitment. An open group takes one commitment per address, which does not stop one person with many addresses; for one person, one vote, use a group whose admin adds the members.\n\n")
 	}
 	b.WriteString("## Polls\n\n")
 	if len(g.polls) == 0 {
@@ -74,8 +74,18 @@ func renderGroup(g *group) string {
 func renderPoll(p *poll) string {
 	var b strings.Builder
 	g := groups[p.group-1]
+	_, members, _, started := p.snapshot()
 	b.WriteString("# " + escape(p.question) + "\n\n")
-	b.WriteString("Poll " + utoa(p.id) + " in [" + escape(g.name) + "](" + home() + ":group/" + utoa(g.id) + "), open to its " + strconv.Itoa(p.members) + " members as of the poll's start. " + status(p) + ".\n\n")
+	b.WriteString("Poll " + utoa(p.id) + " in [" + escape(g.name) + "](" + home() + ":group/" + utoa(g.id) + "). ")
+	if !started {
+		b.WriteString("It starts " + stamp(p.starts) + " and closes " + stamp(p.ends) + ". It is for the members who join the group before it starts: " + strconv.Itoa(g.tree.Size()) + " so far.")
+		if g.open {
+			b.WriteString(" [Join with the Hush client](" + ClientURL + "#v=2&group=" + utoa(g.id) + ").")
+		}
+		b.WriteString("\n\n")
+	} else {
+		b.WriteString("For the " + strconv.Itoa(members) + " members who had joined when it started. " + capitalize(status(p)) + ".\n\n")
+	}
 	total := votes(p)
 	b.WriteString("| Option | Votes | |\n|---|---:|---|\n")
 	for i, o := range p.options {
@@ -85,11 +95,13 @@ func renderPoll(p *poll) string {
 		}
 		b.WriteString("| " + escape(o) + " | " + strconv.Itoa(p.tally[i]) + " | " + bar + " |\n")
 	}
-	b.WriteString("\n" + strconv.Itoa(total) + " of " + strconv.Itoa(p.members) + " members have voted.")
-	if time.Now().Before(p.ends) {
-		b.WriteString(" [Vote with the Hush client](" + ClientURL + "#poll=" + utoa(p.id) + ").")
+	if started {
+		b.WriteString("\n" + strconv.Itoa(total) + " of " + strconv.Itoa(members) + " members have voted.")
+		if time.Now().Before(p.ends) {
+			b.WriteString(" [Vote with the Hush client](" + ClientURL + "#v=2&poll=" + utoa(p.id) + ").")
+		}
+		b.WriteString("\n")
 	}
-	b.WriteString("\n")
 	return b.String()
 }
 
@@ -113,11 +125,18 @@ func votes(p *poll) int {
 }
 
 func status(p *poll) string {
-	if time.Now().Before(p.ends) {
-		return "open until " + p.ends.UTC().Format("2006-01-02 15:04 UTC")
+	now := time.Now()
+	switch {
+	case now.Before(p.starts):
+		return "starts " + stamp(p.starts)
+	case now.Before(p.ends):
+		return "open until " + stamp(p.ends)
+	default:
+		return "closed " + stamp(p.ends)
 	}
-	return "closed " + p.ends.UTC().Format("2006-01-02 15:04 UTC")
 }
+
+func capitalize(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
 func kind(g *group) string {
 	if g.open {

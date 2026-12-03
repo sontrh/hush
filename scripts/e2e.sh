@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end run on a local gnodev chain: three members join an open group with their own
 # addresses, a poll opens, each member makes a Semaphore proof with the command-line client, and
-# one unrelated account sends all three votes. A repeated vote must be refused and the tally must
-# be right. Prints the gas of each step.
+# one unrelated account sends all three votes. A repeated vote, and a vote in a poll set to start
+# later, must be refused, and the tally must be right. Prints the gas of each step.
 #
 # Needs gno, gnodev and gnokey on PATH, and node with the dependencies installed (npm ci).
 set -euo pipefail
@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${PORT:-36657}" # not 26657, so it can run next to a real node
 RPC="http://127.0.0.1:$PORT"
 NS=g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx
-REALM="gno.land/r/$NS/hush/v1"
+REALM="gno.land/r/$NS/hush/v2"
 WORK="$(mktemp -d)"
 export GNOHOME="$WORK/gnohome"
 # gnodev's well-known public test key, funded at genesis.
@@ -61,7 +61,7 @@ call() { # call <key> <gas> <label> <func> [args...]
 check() { # check <name> <output> <expected substring>
 	if grep -qF -- "$3" <<<"$2"; then echo "ok   $1"; else
 		echo "FAIL $1"
-		echo "$2" | tail -5
+		echo "$2" | grep -E "^panic|^Data:|log:" | head -4
 		FAILS=$((FAILS + 1))
 	fi
 }
@@ -79,7 +79,9 @@ for m in m1 m2 m3; do
 	check "$m joins" "$(call "$m" 500000000 "Join($m)" Join 1 "$(cat "$WORK/$m.commitment")")" "OK!"
 done
 check "an address joins once" "$(call m1 500000000 rejected Join 1 "$(cat "$WORK/m2.commitment")")" "already joined"
-check "open a poll" "$(call test1 20000000 CreatePoll CreatePoll 1 "Pizza or pho?" "Pizza|Pho|Both" 60)" "OK!"
+check "open a poll" "$(call test1 20000000 CreatePoll CreatePoll 1 "Pizza or pho?" "Pizza|Pho|Both" 0 60)" "OK!"
+check "set a poll to start in an hour" "$(call test1 20000000 "CreatePoll(later)" CreatePoll 1 "Tea or coffee?" "Tea|Coffee" 60 60)" "OK!"
+check "the client will not prove before the start" "$(hush vote "$WORK/m1.id" 2 0 --json 2>&1)" "the poll starts at"
 
 # Each member proves locally; test1, which never joined, sends every vote.
 vote_args() { hush vote "$WORK/$1.id" 1 "$2" --json | node -e 'const v=JSON.parse(require("fs").readFileSync(0));console.log([v.poll,v.option,v.nullifier,v.points].join(" "))'; }
@@ -87,6 +89,7 @@ read -r P O N PTS < <(vote_args m1 1)
 check "m1's proof does not fit another option" "$(call test1 100000000 rejected Vote "$P" 0 "$N" "$PTS")" "not valid"
 check "m1 votes (sent by test1)" "$(call test1 100000000 Vote Vote "$P" "$O" "$N" "$PTS")" "OK!"
 check "m1 cannot vote again" "$(call test1 100000000 rejected Vote "$P" "$O" "$N" "$PTS")" "already voted"
+check "no vote before a poll starts" "$(call test1 100000000 rejected Vote 2 "$O" "$N" "$PTS")" "the poll starts at"
 read -r P O N PTS < <(vote_args m2 1)
 check "m2 votes" "$(call test1 100000000 Vote Vote "$P" "$O" "$N" "$PTS")" "OK!"
 # m3 sends from a throwaway key of its own (funded here by test1; on a testnet, by the faucet).
@@ -101,7 +104,7 @@ check "the tally is 0 / 2 / 1" "$(hush poll 1)" '"tally": [
 
 echo
 echo "gas used:"
-grep -v '^rejected' "$GAS_LOG" | awk '{printf "  %-12s %12s\n", $1, $2}'
+grep -v '^rejected' "$GAS_LOG" | awk '{printf "  %-18s %12s\n", $1, $2}'
 [[ $FAILS -eq 0 ]] && echo "all checks passed" || {
 	echo "$FAILS checks failed"
 	exit 1

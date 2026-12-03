@@ -4,9 +4,9 @@
 
 Starts gnodev (RPC on 127.0.0.1:36657, gnoweb on 127.0.0.1:8888) and a static server for
 client/web/dist, then in headless Chromium: creates an identity, reads its commitment, has it join
-(sent with gnokey, as a wallet would), opens a poll, makes a throwaway wallet in the page and
-funds it, makes the proof in the page, sends the vote from the throwaway wallet, and checks the
-tally the page shows. Also checks that the page's gnoweb link opens the Vote form.
+(sent with gnokey, as a wallet would), opens a poll and one set to start later, makes a throwaway
+wallet in the page and funds it, makes the proof in the page, sends the vote from the throwaway
+wallet, and checks the tally the page shows. Also checks that the page's gnoweb link opens the Vote form.
 Needs gnodev and gnokey on PATH, a built client (npm run build) and Python Playwright.
 """
 
@@ -28,7 +28,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 NS = "g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx"
-REALM = f"gno.land/r/{NS}/hush/v1"
+REALM = f"gno.land/r/{NS}/hush/v2"
 RPC = "http://127.0.0.1:36657"
 SITE_PORT = 38080
 TEST1 = ("source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate "
@@ -102,7 +102,7 @@ def main():
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             page = browser.new_page(viewport={"width": 900, "height": 1000})
-            page.goto(site + "#net=local&group=1")
+            page.goto(site + "#net=local&v=2&group=1")
             page.get_by_text("Create an identity").click()
             commitment = page.locator("#identity pre").first.inner_text().strip()
             assert re.fullmatch(r"[0-9a-f]{64}", commitment), commitment
@@ -118,9 +118,21 @@ def main():
                 chain.key(f"m{i}")
                 other = run("node", str(ROOT / "client/cli.mjs"), "identity", "new", str(work / f"m{i}.id")).strip()
                 chain.call(f"m{i}", 500_000_000, "Join", 1, other)
-            chain.call("test1", 20_000_000, "CreatePoll", 1, "Pizza or pho?", "Pizza|Pho", 60)
+            chain.call("test1", 20_000_000, "CreatePoll", 1, "Pizza or pho?", "Pizza|Pho", 0, 60)
+            chain.call("test1", 20_000_000, "CreatePoll", 1, "Tea or coffee?", "Tea|Coffee", 60, 60)
 
-            page.goto(site + "#net=local&poll=1")
+            # A poll set to start later says when, and how many have joined so far.
+            page.goto(site + "#net=local&v=2&poll=2")
+            page.wait_for_selector("#starts")
+            assert "join the group before it starts: 3 so far" in page.locator("#starts").inner_text()
+            assert page.locator("#prove").count() == 0
+            page.goto(site + "#net=local&v=2&group=1")
+            page.wait_for_selector("#view h3")
+            assert "Tea or coffee? (starts " in page.locator("#view ul").inner_text()
+            if shots:
+                page.screenshot(path=str(shots / "group-polls.png"), full_page=True)
+
+            page.goto(site + "#net=local&v=2&poll=1")
             # A throwaway wallet, funded by someone else (the faucet on a testnet), sends the vote.
             page.get_by_text("Make a throwaway wallet").click()
             page.wait_for_selector("#burner-balance")

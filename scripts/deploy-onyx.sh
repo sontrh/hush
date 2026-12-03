@@ -28,9 +28,9 @@ PACKAGES=(
 	"gno.land/p/$NS/hush/poseidon/v1 300000000"
 	"gno.land/p/$NS/hush/leanimt/v1 100000000"
 	"gno.land/p/$NS/hush/semaphore/v1 200000000"
-	"gno.land/r/$NS/hush/v1 200000000"
+	"gno.land/r/$NS/hush/v2 200000000"
 )
-[[ -d "$ROOT/gno/r/$NS/hush/v1" ]] || {
+[[ -d "$ROOT/gno/r/$NS/hush/v2" ]] || {
 	echo "the source tree is not under the namespace of key '$KEY' ($NS)"
 	exit 1
 }

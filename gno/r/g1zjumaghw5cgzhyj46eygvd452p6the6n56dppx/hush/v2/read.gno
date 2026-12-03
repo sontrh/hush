@@ -42,7 +42,10 @@ func GroupJSON(groupID uint64) string {
 	}, ",") + "}"
 }
 
-// PollJSON describes a poll as JSON, with everything a client needs to make a proof.
+// PollJSON describes a poll as JSON, with everything a client needs to make a proof. Once the poll
+// has started, root, members and depth are its snapshot: prove that you are among the first
+// members of the group (see Members) at that depth. Before it starts, root is empty and members is
+// how many have joined so far.
 func PollJSON(pollID uint64) string {
 	p := getPoll(pollID)
 	opts := make([]string, len(p.options))
@@ -53,17 +56,23 @@ func PollJSON(pollID uint64) string {
 	for i, c := range p.tally {
 		tally[i] = strconv.Itoa(c)
 	}
+	root, members, depth, started := p.snapshot()
+	if !started {
+		members = groups[p.group-1].tree.Size()
+	}
 	return "{" + strings.Join([]string{
 		field("id", utoa(p.id)),
 		field("group", utoa(p.group)),
 		field("question", strconv.Quote(p.question)),
 		field("options", "["+strings.Join(opts, ",")+"]"),
-		field("root", strconv.Quote(hex.EncodeToString(p.root))),
-		field("members", strconv.Itoa(p.members)),
-		field("depth", strconv.Itoa(p.depth)),
+		field("root", strconv.Quote(hex.EncodeToString(root))),
+		field("members", strconv.Itoa(members)),
+		field("depth", strconv.Itoa(depth)),
 		field("scope", strconv.Quote(hex.EncodeToString(p.scope))),
+		field("starts", strconv.FormatInt(p.starts.Unix(), 10)),
 		field("ends", strconv.FormatInt(p.ends.Unix(), 10)),
-		field("open", strconv.FormatBool(time.Now().Before(p.ends))),
+		field("started", strconv.FormatBool(started)),
+		field("open", strconv.FormatBool(started && time.Now().Before(p.ends))),
 		field("tally", "["+strings.Join(tally, ",")+"]"),
 	}, ",") + "}"
 }

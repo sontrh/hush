@@ -15,7 +15,7 @@ import { readFileSync, writeFileSync, existsSync } from "fs"
 import { Identity, commitmentOf, pollInfo, makeVote, voteArgs, gnokeyCall, newBurnerKey, burner, balanceOf, sendCall } from "./lib.mjs"
 
 const DEFAULT_RPC = "https://rpc.onyx.testnets.gno.land:443"
-const DEFAULT_REALM = "gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1"
+const DEFAULT_REALM = "gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v2"
 
 const argv = process.argv.slice(2)
 const flag = (name, fallback) => {

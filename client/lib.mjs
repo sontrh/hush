@@ -48,12 +48,14 @@ export const commitmentOf = (identity) => hex32(identity.commitment)
 // The proof is made locally; nothing secret leaves this function.
 export async function makeVote(identity, rpc, realm, pollID, option) {
 	const poll = await pollInfo(rpc, realm, pollID)
+	if (poll.started === false) throw new Error(`the poll starts at ${new Date(poll.starts * 1000).toISOString()}`)
 	if (!poll.open) throw new Error("the poll is closed")
+	if (poll.members === 0) throw new Error("nobody had joined the group when the poll started")
 	if (!(option >= 0 && option < poll.options.length)) throw new Error("no such option")
 	const leaves = await members(rpc, realm, poll.group, poll.members)
 	const group = new Group(leaves.map((h) => BigInt("0x" + h)))
 	if (hex32(group.root) !== poll.root) throw new Error("the members on chain do not give the poll's root")
-	if (group.indexOf(identity.commitment) < 0) throw new Error("this identity is not among the members the poll was opened for")
+	if (group.indexOf(identity.commitment) < 0) throw new Error("this identity is not among the members who had joined when the poll started")
 	// Every proof for a poll is made at the poll's depth: the depth of a shorter proof would tell
 	// where in the tree the voter is.
 	const proof = await generateProof(identity, group, BigInt(option), BigInt("0x" + poll.scope), poll.depth)

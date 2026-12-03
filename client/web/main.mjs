@@ -7,7 +7,12 @@ const NETWORKS = {
 	onyx: { name: "Onyx testnet", rpc: "https://rpc.onyx.testnets.gno.land:443", web: "https://onyx.testnets.gno.land", chainid: "onyx-1", faucet: "https://faucet.gno.land" },
 	local: { name: "Local gnodev", rpc: "http://127.0.0.1:36657", web: "http://127.0.0.1:8888", chainid: "dev" },
 }
-const REALM = "gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1"
+// The realm versions. v2 adds polls that start later; v1 stays on chain, and its pages link here
+// without a version, so a poll or group link with no version is a v1 one.
+const REALMS = {
+	1: "gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1",
+	2: "gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v2",
+}
 const STORE = "hush.identity"
 const BURNER = "hush.burner"
 const VOTE_GAS = 100_000_000 // gas wanted for a vote; it uses about 31M
@@ -16,6 +21,19 @@ const VOTE_FEE = VOTE_GAS / 1000 // ugnot
 const $ = (id) => document.getElementById(id)
 const params = () => new URLSearchParams(location.hash.slice(1))
 const net = () => NETWORKS[params().get("net")] || NETWORKS.onyx
+const version = () => {
+	const q = params()
+	return REALMS[q.get("v")] ? q.get("v") : q.has("poll") || q.has("group") ? "1" : "2"
+}
+const realm = () => REALMS[version()]
+// link returns a link to a poll or group in this client, on the same network and realm version.
+const link = (kind, id) => {
+	const q = new URLSearchParams()
+	if (params().get("net")) q.set("net", params().get("net"))
+	q.set("v", version())
+	q.set(kind, String(id))
+	return "#" + q.toString()
+}
 
 function el(tag, attrs = {}, ...children) {
 	const e = document.createElement(tag)
@@ -107,7 +125,7 @@ async function sendFromBurner(v) {
 	show("sent", el("p", {}, "Sending from the throwaway wallet…"))
 	try {
 		const wallet = await burner(n.rpc, localStorage.getItem(BURNER))
-		const res = await sendCall(wallet, REALM, "Vote", voteArgs(v), VOTE_GAS)
+		const res = await sendCall(wallet, realm(), "Vote", voteArgs(v), VOTE_GAS)
 		show("sent", el("p", { class: "ok" }, `Vote counted (transaction ${res.hash}).`))
 		setTimeout(() => route(), 1500)
 	} catch (e) {
@@ -118,35 +136,57 @@ async function sendFromBurner(v) {
 
 // Group and poll
 
+const when = (unix) => new Date(unix * 1000).toLocaleString()
+
 async function renderGroup(gid) {
 	const n = net()
-	const g = await groupInfo(n.rpc, REALM, gid)
+	const g = await groupInfo(n.rpc, realm(), gid)
 	const id = identity()
 	const parts = [el("h2", {}, g.name), el("p", {}, `Group ${g.id}: ${g.members} members, ${g.open ? "open to anyone" : "members added by the admin"}.`)]
 	if (id && g.open) {
 		const args = { groupID: String(gid), commitment: commitmentOf(id) }
 		parts.push(
 			el("p", {}, "Join with your commitment. Sign with your wallet on the realm's page, or with gnokey:"),
-			el("a", { class: "button", href: helpLink(n.web, REALM, "Join", args), target: "_blank", rel: "noopener" }, "Join on gnoweb"),
-			codeBlock(gnokeyCall(REALM, "Join", Object.values(args), { chainid: n.chainid, remote: n.rpc, gas: 1000000000 })))
+			el("a", { class: "button", href: helpLink(n.web, realm(), "Join", args), target: "_blank", rel: "noopener" }, "Join on gnoweb"),
+			codeBlock(gnokeyCall(realm(), "Join", Object.values(args), { chainid: n.chainid, remote: n.rpc, gas: 1000000000 })))
 	} else if (id) {
 		parts.push(el("p", {}, "This group is closed. Send your commitment to its admin, " + g.admin + ", to be added."))
+	} else {
+		parts.push(el("p", {}, g.open ? "Create or import your identity above to join." :
+			"This group is closed: create or import your identity above, then send your commitment to its admin, " + g.admin + ", to be added."))
+	}
+	if (g.polls.length) {
+		const read = await Promise.allSettled(g.polls.slice(-10).reverse().map((pid) => pollInfo(n.rpc, realm(), pid)))
+		const latest = read.filter((r) => r.status === "fulfilled").map((r) => r.value)
+		parts.push(el("h3", {}, "Polls"), el("ul", {}, ...latest.map((p) =>
+			el("li", {}, el("a", { href: link("poll", p.id) }, p.question),
+				` (${p.started === false ? "starts " + when(p.starts) : p.open ? "open" : "closed"})`))))
+	}
+	if (g.open && version() === "2") {
+		parts.push(el("p", {}, "Anyone in an open group can open a poll. Set it to start later to give people time to join: it is for the members who joined before it starts. ",
+			el("a", { href: helpLink(n.web, realm(), "CreatePoll", { groupID: String(gid), startsIn: "1440", minutes: "1440" }), target: "_blank", rel: "noopener" }, "Open a poll on gnoweb")))
 	}
 	show("view", ...parts)
 }
 
 async function renderPoll(pid) {
 	const n = net()
-	const p = await pollInfo(n.rpc, REALM, pid)
+	const p = await pollInfo(n.rpc, realm(), pid)
 	const total = p.tally.reduce((a, b) => a + b, 0)
 	const rows = p.options.map((o, i) => el("tr", {}, el("td", {}, o), el("td", { class: "num" }, String(p.tally[i])),
 		el("td", {}, el("span", { class: "bar", style: `width:${total ? (p.tally[i] * 100) / total : 0}%` }))))
-	const parts = [
-		el("h2", {}, p.question),
-		el("p", {}, `Poll ${p.id}, group ${p.group}: open to its ${p.members} members as of the poll's start. ${p.open ? "Open until" : "Closed"} ${new Date(p.ends * 1000).toLocaleString()}.`),
-		el("table", {}, ...rows),
-		el("p", {}, `${total} of ${p.members} members have voted.`),
-	]
+	const groupLink = el("a", { href: link("group", p.group) }, `group ${p.group}`)
+	const parts = [el("h2", {}, p.question)]
+	if (version() === "1") parts.push(el("p", { class: "warn" }, "A poll in the first version of the Hush realm (v1)."))
+	if (p.started === false) {
+		parts.push(el("p", { id: "starts" }, `Poll ${p.id} in `, groupLink,
+			`. Starts ${when(p.starts)}, closes ${when(p.ends)}. It is for the members who join the group before it starts: ${p.members} so far.`))
+	} else {
+		parts.push(el("p", {}, `Poll ${p.id} in `, groupLink,
+			`: for the ${p.members} members who had joined when it started. ${p.open ? "Open until" : "Closed"} ${when(p.ends)}.`))
+	}
+	parts.push(el("table", {}, ...rows))
+	if (p.started !== false) parts.push(el("p", {}, `${total} of ${p.members} members have voted.`))
 	if (p.open && identity()) {
 		const select = el("select", { id: "option" }, ...p.options.map((o, i) => el("option", { value: String(i) }, o)))
 		parts.push(el("div", { class: "vote" }, select, el("button", { id: "prove", onclick: () => prove(pid) }, "Make my anonymous vote")), el("div", { id: "proof" }))
@@ -163,7 +203,7 @@ async function prove(pid) {
 	show("proof", el("p", {}, "Making the proof in this browser…"))
 	try {
 		const t = performance.now()
-		const v = await makeVote(identity(), n.rpc, REALM, pid, option)
+		const v = await makeVote(identity(), n.rpc, realm(), pid, option)
 		const secs = ((performance.now() - t) / 1000).toFixed(1)
 		const args = { pollID: String(v.poll), option: String(v.option), nullifier: v.nullifier, points: v.points }
 		const funded = Number($("burner-balance")?.dataset.ugnot || 0) >= VOTE_FEE
@@ -174,8 +214,8 @@ async function prove(pid) {
 				: el("p", { class: "warn" }, "Fund your throwaway wallet above to send it from there, or send it another way below."),
 			el("details", {}, el("summary", {}, "Other ways to send it"),
 				el("p", {}, "Anyone can send a vote: the proof is all the realm checks, and nobody can change the option inside. Do not send it from the address you joined with."),
-				el("a", { class: "button", href: helpLink(n.web, REALM, "Vote", args), target: "_blank", rel: "noopener" }, "Send on gnoweb"),
-				codeBlock(gnokeyCall(REALM, "Vote", voteArgs(v), { chainid: n.chainid, remote: n.rpc })),
+				el("a", { class: "button", href: helpLink(n.web, realm(), "Vote", args), target: "_blank", rel: "noopener" }, "Send on gnoweb"),
+				codeBlock(gnokeyCall(realm(), "Vote", voteArgs(v), { chainid: n.chainid, remote: n.rpc })),
 				el("p", {}, "As JSON, for someone who sends it for you:"),
 				codeBlock(JSON.stringify(v))))
 		$("proof").dataset.vote = JSON.stringify(v)
@@ -190,11 +230,11 @@ async function route() {
 	renderIdentity()
 	renderBurner().catch((e) => show("burner", el("p", { class: "error" }, "Throwaway wallet: " + e.message)))
 	const q = params()
-	$("network").textContent = net().name
+	$("network").textContent = net().name + (version() === "1" ? " · realm v1" : "")
 	try {
 		if (q.get("poll")) await renderPoll(Number(q.get("poll")))
 		else if (q.get("group")) await renderGroup(Number(q.get("group")))
-		else show("view", el("p", {}, "Open a poll or a group from the "), el("a", { href: net().web + REALM.replace(/^gno\.land/, "") }, "Hush realm"), el("span", {}, ", or add #poll=<id> or #group=<id> to this address."))
+		else show("view", el("p", {}, "Open a poll or a group from the "), el("a", { href: net().web + realm().replace(/^gno\.land/, "") }, "Hush realm"), el("span", {}, ", or add #poll=<id> or #group=<id> to this address."))
 	} catch (e) {
 		show("view", el("p", { class: "error" }, "Could not read the chain: " + e.message))
 	}

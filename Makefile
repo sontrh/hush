@@ -1,7 +1,7 @@
 # Targets need the Gno toolchain in .tools (make tools) and node dependencies (npm ci).
 SHELL := /bin/bash
 NS := g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx
-PKGS := gno/p/$(NS)/hush/poseidon/v1 gno/p/$(NS)/hush/leanimt/v1 gno/p/$(NS)/hush/semaphore/v1 gno/r/$(NS)/hush/v1
+PKGS := gno/p/$(NS)/hush/poseidon/v1 gno/p/$(NS)/hush/leanimt/v1 gno/p/$(NS)/hush/semaphore/v1 gno/r/$(NS)/hush/v2
 ENV := source ./env.sh &&
 
 .PHONY: tools test lint generated fixtures build e2e web-e2e

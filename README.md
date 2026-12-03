@@ -4,8 +4,11 @@ Anonymous polls for groups on gno.land. Members prove with a zero-knowledge proo
 group, without saying who they are, and each member votes once per poll.
 
 - Web client: https://sontrh.github.io/hush/
-- Realm on the Onyx testnet: [`gno.land/r/g1zjumag…/hush/v1`](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1)
-- A live poll with anonymous votes: [What should the tavern pour on Friday?](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1:poll/1)
+- Realm on the Onyx testnet: [`gno.land/r/g1zjumag…/hush/v2`](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v2)
+- A live poll with anonymous votes: [What should the tavern pour on Friday?](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v2:poll/1)
+
+The group's Merkle tree is built by the realm itself, on chain, with a Poseidon hash made cheap
+enough for gno.land. Nobody publishes a group root that everyone has to trust.
 
 ## Why
 
@@ -17,6 +20,12 @@ Hush brings [Semaphore](https://semaphore.pse.dev) to gno.land. A member proves 
 of this group's members, and this is my one vote" and the realm checks the proof on chain. Nobody,
 including the realm, learns which member voted for what.
 
+A proof of membership is only as good as the group root it is checked against. Semaphore's tree is
+hashed with Poseidon, which costs 672M gas per hash in plain Gno, so the easy way out is to keep the
+tree off chain and have someone publish its root, and then everyone has to trust that publisher not
+to slip in members of their own. Hush computes Poseidon with gno.land's native `modexp` for 45.6M
+gas per hash and builds the tree in the realm: a group's root is only ever what its joins made.
+
 ## How it works
 
 1. **Identity.** A member makes a Semaphore identity in the browser. Its secret stays there; the
@@ -24,8 +33,10 @@ including the realm, learns which member voted for what.
 2. **Group.** Commitments go into a group, an append-only Merkle tree (zk-kit's LeanIMT, hashed with
    Poseidon) that the realm builds on chain. In an open group anyone joins once per address; in a
    closed group the admin adds members.
-3. **Poll.** A poll takes a snapshot of its group's root when it opens, so only the members at that
-   moment can vote, and joining later cannot stuff the poll.
+3. **Poll.** A poll is for the members who joined its group before it started, so joining later
+   cannot stuff it. It starts when it is created or at a time set in advance, which lets people
+   join first: each join records the root it made, and the poll uses the last root from before its
+   start.
 4. **Vote.** The member's browser makes a Semaphore proof that their commitment is in the snapshot,
    bound to the option they chose and to the poll. It comes with a *nullifier*, which is the same
    every time one identity votes in one poll and unrelated across polls. The realm verifies the proof
@@ -83,13 +94,14 @@ Gas in real transactions (local chain, gno v1.8.0-rc.1, the Onyx version):
 | Transaction | Gas |
 |---|---:|
 | Join a group (one hash per tree level that changes; at most ⌈log2 n⌉) | ~56M per hash |
-| Open a poll | 7.8M |
+| Open a poll (now, or set to start later) | 7.7M, 6.4M |
 | Vote (verify the proof, record the nullifier) | 31M |
 
 ## Try it
 
 On the web: open the client, create an identity, join a group from its page, make a throwaway
-wallet and fund it from the faucet, and vote in a poll. The client makes the proof in the browser
+wallet and fund it from the faucet, and vote in a poll. A group's page also opens the realm's form
+for a new poll, which can be set to start later so that people can join first. The client makes the proof in the browser
 (about a second; the first time it also downloads the Semaphore keys) and sends it from the
 throwaway wallet. It can also open the realm's form on gnoweb with the arguments filled in, or print
 the gnokey command, for a vote someone else sends.
@@ -119,12 +131,13 @@ make web-e2e    # the web client in headless Chromium against a local chain
   `@semaphore-protocol/group` computes after each of 20 insertions; the verifier against real proofs
   from `@semaphore-protocol/core` at depths 1 to 5, and against tampered ones.
 - The realm tests vote with real proofs: a double vote, a proof for another option, another poll or a
-  later group root, and a member who joined after the poll opened are all refused.
+  later group root, and a member who joined after the poll started are all refused, for a poll that
+  starts at once and for one set to start later.
 - `make e2e`: three members join from their own addresses, an account that never joined sends all
-  three votes, a repeated vote is refused, and the tally is right.
+  three votes, a repeated vote and a vote before a poll's start are refused, and the tally is right.
 - `make e2e` also sends one vote from a throwaway key with the JavaScript signer the web client uses.
 - `make web-e2e`: identity, join, throwaway wallet, proof in the page, vote sent from the throwaway
-  wallet, tally, and the gnoweb form link.
+  wallet, tally, a poll set to start later, and the gnoweb form link.
 
 CI runs all of it on every push.
 
@@ -138,6 +151,8 @@ CI runs all of it on every push.
 - **Open groups** are limited to one commitment per address, which does not stop one person with many
   addresses. Use a closed group when that matters.
 - **No removal.** Groups only grow; a poll's snapshot fixes who may vote in it.
+- **Join times are public.** Joins are transactions, so anyone can see who joined before a poll
+  started; the proof still hides which of them voted for what.
 - **Cost of joining** grows with the logarithm of the group size: about 0.07 GNOT per tree level hashed at
   Onyx's starting gas price.
 
