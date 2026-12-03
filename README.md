@@ -10,6 +10,11 @@ group, without saying who they are, and each member votes once per poll.
 The group's Merkle tree is built by the realm itself, on chain, with a Poseidon hash made cheap
 enough for gno.land. Nobody publishes a group root that everyone has to trust.
 
+![Left: the Hush web client makes the proof in the browser and sends the vote from a throwaway wallet. Right: the poll on gnoweb with three anonymous votes, and a poll set to start later.](docs/hush.png)
+
+*Left, the web client: the proof is made in the browser and sent from a throwaway wallet. Right, the
+realm on gnoweb: poll 1 after the vote, and poll 2, set to start later for everyone who joins first.*
+
 ## Why
 
 Everything on gno.land is tied to an address: a GovDAO vote, a board post, a poll answer. That is
