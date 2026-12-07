@@ -6,6 +6,7 @@ group, without saying who they are, and each member votes once per poll.
 - Web client: https://sontrh.github.io/hush/
 - Realm on the Onyx testnet: [`gno.land/r/g1zjumag…/hush/v2`](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v2)
 - A live poll with anonymous votes: [What should the tavern pour on Friday?](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v2:poll/1)
+- Demo video (2:45, English captions): https://youtu.be/o6m-SbWGqs8
 
 The group's Merkle tree is built by the realm itself, on chain, with a Poseidon hash made cheap
 enough for gno.land. Nobody publishes a group root that everyone has to trust.

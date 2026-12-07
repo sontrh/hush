@@ -136,7 +136,10 @@ async function sendFromBurner(v) {
 
 // Group and poll
 
-const when = (unix) => new Date(unix * 1000).toLocaleString()
+const when = (unix) =>
+  new Date(unix * 1000).toLocaleString(undefined, {
+    year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short",
+  })
 
 async function renderGroup(gid) {
 	const n = net()
