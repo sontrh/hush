@@ -20,6 +20,10 @@ const VOTE_GAS = 100_000_000 // gas wanted for a vote; it uses about 31M
 const VOTE_FEE = VOTE_GAS / 1000 // ugnot; the chain charges the fee asked for, not the gas used
 const VOTE_DEPOSIT = 220_000 // ugnot; a vote stores about 1 to 2 KB, at 100 ugnot a byte
 const VOTE_COST = VOTE_FEE + VOTE_DEPOSIT
+const VOTE_MAX_DEPOSIT = "500000ugnot" // the most a vote may lock, whatever the realm does
+const BURNER_SENT = "hush.burner.sent" // the polls the throwaway wallet has sent a vote in
+const BURNER_OLD = "hush.burner.old" // wallets that were replaced, kept so that their coins are not lost
+const SMALL_GROUP = 5
 
 // A confirmation to show the next time a poll's page is drawn: { poll, text }.
 let flash = null
@@ -86,7 +90,7 @@ function renderIdentity() {
 		el("p", {}, "Your commitment (safe to share; groups store it):"),
 		codeBlock(commitmentOf(id)),
 		el("details", {}, el("summary", {}, "Back up or remove"),
-			el("p", { class: "warn" }, "Anyone with this secret can vote as you. Keep a copy somewhere safe: without it you cannot vote in your groups from another browser."),
+			el("p", { class: "warn" }, "Anyone with this secret can vote as you, and can tell how you voted in every poll. Keep a copy somewhere safe: without it you cannot vote in your groups from another browser."),
 			codeBlock(id.export()),
 			el("button", { class: "small danger", onclick: removeIdentity }, "Remove from this browser")))
 }
@@ -120,36 +124,61 @@ function rememberVote(pid) {
 }
 
 // Throwaway wallet: a key in this browser that only ever sends votes, so the address that joined a
-// group never does.
+// group never does. Votes sent from one wallet are linked to each other on chain, and the members
+// their polls have in common narrow down who sent them, so the page asks for a new wallet per poll.
 
-async function renderBurner() {
+const list = (key) => JSON.parse(localStorage.getItem(key) || "[]")
+
+// newBurner replaces the throwaway wallet. The old key is kept aside, not shown, so that coins
+// left in it are not lost.
+function newBurner() {
+	const old = localStorage.getItem(BURNER)
+	if (old) localStorage.setItem(BURNER_OLD, JSON.stringify([...list(BURNER_OLD), old]))
+	localStorage.setItem(BURNER, newBurnerKey())
+	localStorage.removeItem(BURNER_SENT)
+	route()
+}
+
+// renderBurner shows the wallet. Its balance is read from the chain only when asked for, and when
+// a vote is about to be sent: asking on every page would tell the RPC node, again and again, that
+// this browser cares about this address.
+async function renderBurner(ugnot = null) {
 	const n = net()
 	const key = localStorage.getItem(BURNER)
 	if (!key) {
 		show("burner",
 			el("p", {}, "A vote sent from the address you joined with would show who you are. Hush can keep a throwaway wallet in this browser that only sends votes."),
-			el("button", { class: "small", onclick: () => { localStorage.setItem(BURNER, newBurnerKey()); route() } }, "Make a throwaway wallet"))
+			el("button", { class: "small", onclick: newBurner }, "Make a throwaway wallet"))
 		return
 	}
-	const wallet = await burner(n.rpc, key)
-	const address = await wallet.getAddress()
-	const ugnot = await balanceOf(n.rpc, address).catch(() => 0)
+	const address = await (await burner(n.rpc, key)).getAddress()
+	const sent = list(BURNER_SENT).length
+	const cost = `A vote takes about ${gnot(VOTE_COST)} GNOT: a ${gnot(VOTE_FEE)} fee and a storage deposit of 0.1 to 0.2. `
 	const parts = [
 		el("p", {}, "Throwaway wallet:"),
 		codeBlock(address),
-		el("p", { id: "burner-balance", "data-ugnot": String(ugnot) },
-			`Balance ${gnot(ugnot)} GNOT. A vote takes about ${gnot(VOTE_COST)}: a ${gnot(VOTE_FEE)} fee and a storage deposit of 0.1 to 0.2. `,
+		el("p", ugnot === null ? { id: "burner-balance" } : { id: "burner-balance", "data-ugnot": String(ugnot) },
+			ugnot === null ? cost : `Balance ${gnot(ugnot)} GNOT. ` + cost,
 			n.faucet ? el("a", { href: n.faucet, target: "_blank", rel: "noopener" }, "Get test GNOT from the faucet") : "",
-			" ", el("button", { class: "small", onclick: refreshBurner }, "Refresh")),
-		el("p", { class: "warn" }, "Fund it from the faucet, not from your own address, and never join a group with it. Votes sent from the same throwaway wallet can be linked to each other, though not to you."),
+			" ", el("button", { class: "small", onclick: refreshBurner }, "Check balance")),
+		el("p", { class: "warn" }, "Fund it from the faucet, not from your own address, and never join a group with it."),
 	]
+	if (sent) {
+		parts.push(el("p", { id: "burner-used", class: "warn" },
+			`This wallet has sent a vote in ${sent} poll${sent > 1 ? "s" : ""}. Votes from one wallet are linked to each other on chain, and the members those polls have in common narrow down who sent them. Use a new wallet for each poll. `,
+			el("button", { class: "small", onclick: newBurner }, "Make a new throwaway wallet")))
+	}
 	show("burner", ...parts)
 }
 
-// refreshBurner reads the balance again and, if a proof is waiting, offers to send it. The rest
-// of the page, and the proof, stay as they are.
+// refreshBurner reads the balance from the chain and, if a proof is waiting, offers to send it.
+// The rest of the page, and the proof, stay as they are.
 async function refreshBurner() {
-	await renderBurner()
+	const key = localStorage.getItem(BURNER)
+	if (!key) return
+	const n = net()
+	const address = await (await burner(n.rpc, key)).getAddress()
+	await renderBurner(await balanceOf(n.rpc, address).catch(() => 0))
 	const waiting = $("proof")?.dataset.vote
 	if (waiting) showProof(JSON.parse(waiting), $("proof").dataset.secs)
 }
@@ -162,9 +191,10 @@ async function sendFromBurner(v) {
 	show("sent", el("p", {}, "Sending from the throwaway wallet…"))
 	try {
 		const wallet = await burner(n.rpc, localStorage.getItem(BURNER))
-		const res = await sendCall(wallet, realm(), "Vote", voteArgs(v), VOTE_GAS)
+		const res = await sendCall(wallet, realm(), "Vote", voteArgs(v), VOTE_GAS, VOTE_MAX_DEPOSIT)
 		const text = `Vote counted (transaction ${res.hash}).`
 		rememberVote(v.poll)
+		localStorage.setItem(BURNER_SENT, JSON.stringify([...list(BURNER_SENT), votedKey(v.poll)]))
 		show("sent", el("p", { class: "ok" }, text))
 		// Draw the page again for the new tally and balance, and keep the confirmation on it.
 		flash = { poll: v.poll, text }
@@ -241,7 +271,9 @@ async function renderPoll(pid) {
 	// Where this identity is among the group's members, in the order they joined: a poll is for
 	// the first p.members of them.
 	const waiting = p.started === false
-	const place = id && (p.open || waiting) ? (await members(n.rpc, realm(), p.group, 0)).indexOf(commitmentOf(id)) : -1
+	// A very large group may not fit in one answer: then only the poll's own members are read.
+	const everyone = () => members(n.rpc, realm(), p.group, 0).catch(() => members(n.rpc, realm(), p.group, p.members))
+	const place = id && (p.open || waiting) ? (await everyone()).indexOf(commitmentOf(id)) : -1
 	const parts = [el("h2", {}, p.question)]
 	if (version() === "1") parts.push(el("p", { class: "warn" }, "A poll in the first version of the Hush realm (v1)."))
 	if (waiting) {
@@ -263,6 +295,9 @@ async function renderPoll(pid) {
 		parts.push(el("p", { id: "voted" }, "You have voted in this poll from this browser. The realm counts one vote per member, and nobody can tell which vote is yours."))
 	} else if (p.open && place >= 0 && place < p.members) {
 		const select = el("select", { id: "option" }, ...p.options.map((o, i) => el("option", { value: String(i) }, o)))
+		if (p.members < SMALL_GROUP) {
+			parts.push(el("p", { id: "small", class: "warn" }, `This poll is for ${p.members} member${p.members > 1 ? "s" : ""}. A proof hides you among the members who vote: in a group this small, and above all if few of them vote, the tally can show how you voted.`))
+		}
 		parts.push(el("div", { class: "vote" }, select, el("button", { id: "prove", onclick: () => prove(pid) }, "Make my anonymous vote")), el("div", { id: "proof" }))
 	} else if (p.open) {
 		// Not one of the poll's members: say so before any proof is tried, and say what does work.
@@ -284,7 +319,12 @@ async function prove(pid) {
 	try {
 		const t = performance.now()
 		const v = await makeVote(identity(), n.rpc, realm(), pid, option)
-		showProof(v, ((performance.now() - t) / 1000).toFixed(1))
+		const secs = ((performance.now() - t) / 1000).toFixed(1)
+		$("proof").dataset.vote = JSON.stringify(v)
+		$("proof").dataset.secs = secs
+		// The vote is about to go out through this RPC node anyway: read the wallet's balance now.
+		if (localStorage.getItem(BURNER)) await refreshBurner()
+		else showProof(v, secs)
 	} catch (e) {
 		show("proof", el("p", { class: "error" }, e.message))
 	} finally {

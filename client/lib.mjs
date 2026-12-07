@@ -1,8 +1,8 @@
 // Shared by the Hush command line (cli.mjs) and the web client (web/main.mjs): read a poll from
 // the chain, rebuild its group, make the Semaphore proof, and format the Vote arguments.
 import { Identity, Group, generateProof } from "@semaphore-protocol/core"
-import { GnoWallet, GnoJSONRPCProvider } from "@gnolang/gno-js-client"
-import { TransactionEndpoint } from "@gnolang/tm2-js-client"
+import { GnoWallet, GnoJSONRPCProvider, MsgCall, decodeTxMessages } from "@gnolang/gno-js-client"
+import { TransactionEndpoint, Tx, extractSimulateFromResponse } from "@gnolang/tm2-js-client"
 
 export { Identity }
 
@@ -56,10 +56,20 @@ export async function members(rpc, realm, groupID, n) {
 // commitmentOf returns an identity's commitment as 64 hex digits: what Join and AddMember take.
 export const commitmentOf = (identity) => hex32(identity.commitment)
 
+// scopeOf is the Semaphore scope of a poll, as the realm computes it: sha256 of the realm's path,
+// "/poll/" and the poll id, in hex.
+export async function scopeOf(realm, pollID) {
+	const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${realm}/poll/${pollID}`))
+	return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("")
+}
+
 // makeVote proves that identity is in the poll's snapshot and returns the Vote arguments.
 // The proof is made locally; nothing secret leaves this function.
 export async function makeVote(identity, rpc, realm, pollID, option) {
 	const poll = await pollInfo(rpc, realm, pollID)
+	// The scope decides the nullifier, so it is computed here, not taken from the chain's answer:
+	// a wrong one would make this identity's nullifier for some other poll.
+	if (poll.scope !== (await scopeOf(realm, pollID))) throw new Error("the chain's answer does not carry this poll's scope")
 	if (poll.started === false) throw new Error(`the poll starts at ${new Date(poll.starts * 1000).toISOString()}`)
 	if (!poll.open) throw new Error("the poll is closed")
 	if (poll.members === 0) throw new Error("nobody had joined the group when the poll started")
@@ -104,6 +114,7 @@ export async function burner(rpc, keyHex) {
 	const key = Uint8Array.from(keyHex.match(/../g).map((h) => parseInt(h, 16)))
 	const wallet = await GnoWallet.fromPrivateKey(key)
 	wallet.connect(await GnoJSONRPCProvider.create(rpc))
+	wallet.rpc = rpc // for simulate
 	return wallet
 }
 
@@ -114,13 +125,39 @@ export async function balanceOf(rpc, address) {
 	return m ? Number(m[1]) : 0
 }
 
-// sendCall signs a call to the realm with wallet and waits for it to be committed. If the realm
-// refuses the call, it throws with the realm's reason ("already voted", "the poll is closed").
-export async function sendCall(wallet, realm, func, args, gas = 100_000_000) {
+// sendCall signs a call to the realm with wallet, runs it in simulation, and only then sends it and
+// waits for it to be committed. A call the realm would refuse is not sent: a refused transaction
+// still goes into a block with its arguments (for a vote, the nullifier and the option) and costs
+// its fee. It throws with the realm's reason ("already voted", "the poll is closed"). maxDeposit
+// caps the storage deposit the call may lock, as coins ("500000ugnot").
+export async function sendCall(wallet, realm, func, args, gas = 100_000_000, maxDeposit = "") {
+	const call = { caller: await wallet.getAddress(), send: "", max_deposit: maxDeposit, pkg_path: realm, func, args }
+	const tx = {
+		messages: [{ type_url: "/vm.m_call", value: MsgCall.encode(call).finish() }],
+		fee: { gas_wanted: BigInt(gas), gas_fee: `${Math.ceil(gas / 1000)}ugnot` },
+		memo: "",
+		signatures: [],
+	}
 	try {
-		return await wallet.callMethod(realm, func, args, TransactionEndpoint.BROADCAST_TX_COMMIT, undefined, undefined,
-			{ gas_wanted: BigInt(gas), gas_fee: `${Math.ceil(gas / 1000)}ugnot` })
+		const signed = await wallet.signTransaction(tx, decodeTxMessages)
+		await simulate(wallet.rpc, signed)
+		return await wallet.sendTransaction(signed, TransactionEndpoint.BROADCAST_TX_COMMIT)
 	} catch (e) {
 		throw new Error(refusal(e.log) || e.message)
 	}
+}
+
+// simulate runs a signed transaction on the node without sending it, and throws if it would fail.
+async function simulate(rpc, signed) {
+	const bytes = Tx.encode(signed).finish()
+	const data = typeof Buffer !== "undefined" ? Buffer.from(bytes).toString("base64") : btoa(String.fromCharCode(...bytes))
+	const res = await fetch(rpc, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "abci_query", params: { path: ".app/simulate", data } }),
+	})
+	const body = await res.json()
+	if (body.error) throw new Error(`simulate: ${body.error.message} ${body.error.data || ""}`)
+	const base = extractSimulateFromResponse(body.result).response_base // throws, with the log, if the query itself failed
+	if (base?.error?.type_url) throw Object.assign(new Error(base.error.type_url), { log: base.log })
 }

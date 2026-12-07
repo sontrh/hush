@@ -155,10 +155,13 @@ def main():
             throwaway = page.locator("#burner pre").first.inner_text().strip()
             assert re.fullmatch(r"g1[a-z0-9]{38}", throwaway), throwaway
             chain.tx("test1", 2_000_000, "send", "-to", throwaway, "-send", "500000000ugnot")
-            page.get_by_text("Refresh").click()
+            # The balance is read only when asked for.
+            assert page.locator("#burner-balance").get_attribute("data-ugnot") is None
+            page.get_by_text("Check balance").click()
             page.wait_for_selector('#burner-balance[data-ugnot="500000000"]', timeout=30_000)
 
             page.wait_for_selector("#option")
+            assert "This poll is for 3 members" in page.locator("#small").inner_text()
             page.select_option("#option", "1")
             page.get_by_text("Make my anonymous vote").click()
             page.wait_for_selector("#proof .ok", timeout=120_000)
@@ -181,6 +184,13 @@ def main():
             rows = page.locator("table tr").all_inner_texts()
             assert rows[1].split("\t")[:2] == ["Pho", "1"], rows
             assert page.locator("#voted").count() == 1 and page.locator("#prove").count() == 0
+            # A wallet that has sent a vote asks to be replaced before the next poll.
+            used = page.locator("#burner pre").first.inner_text().strip()
+            assert "has sent a vote in 1 poll" in page.locator("#burner-used").inner_text()
+            page.get_by_text("Make a new throwaway wallet").click()
+            page.wait_for_selector("#burner-balance")
+            assert page.locator("#burner pre").first.inner_text().strip() != used
+            assert page.locator("#burner-used").count() == 0
             if shots:
                 page.screenshot(path=str(shots / "tally.png"), full_page=True)
 

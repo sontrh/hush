@@ -97,7 +97,9 @@ check "m2 votes" "$(call test1 100000000 Vote Vote "$P" "$O" "$N" "$PTS")" "OK!"
 burner="$(hush burner new "$WORK/m3.burner")"
 tx test1 2000000 send -to "$burner" -send 200000000ugnot >/dev/null
 check "m3 votes from a throwaway key" "$(hush vote "$WORK/m3.id" 1 2 --send "$WORK/m3.burner" 2>&1)" "sent from $burner"
+before="$(hush burner show "$WORK/m3.burner")"
 check "a second vote is refused in the realm's words" "$(hush vote "$WORK/m3.id" 1 2 --send "$WORK/m3.burner" 2>&1)" "hush: this identity has already voted in this poll"
+check "and is not sent: it costs the throwaway key nothing" "$(hush burner show "$WORK/m3.burner")" "$before"
 check "a poll that does not exist is named plainly" "$(hush poll 99 2>&1)" "hush: no such poll"
 check "the tally is 0 / 2 / 1" "$(hush poll 1)" '"tally": [
     0,

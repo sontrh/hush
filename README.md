@@ -23,8 +23,9 @@ right for governance, and wrong for a team retro, a salary survey or a "should w
 people answer differently when everyone can see who said what.
 
 Hush brings [Semaphore](https://semaphore.pse.dev) to gno.land. A member proves "my identity is one
-of this group's members, and this is my one vote" and the realm checks the proof on chain. Nobody,
-including the realm, learns which member voted for what.
+of this group's members, and this is my one vote" and the realm checks the proof on chain. Nobody
+reading the chain, the realm included, learns which member voted for what. ([Limits](#limits) says
+what a small group, a reused wallet and the network still give away.)
 
 A proof of membership is only as good as the group root it is checked against. Semaphore's tree is
 hashed with Poseidon, which costs 672M gas per hash in plain Gno, so the easy way out is to keep the
@@ -78,6 +79,12 @@ if err := semaphore.Verify(proof); err != nil || used[string(n)] {
 }
 used[string(n)] = true
 ```
+
+Three things to know when you build on them. Count an action by its nullifier, never by the proof's
+bytes: a Groth16 proof can be rewritten into another valid proof of the same statement. `Root()` and
+`Leaf()` return the tree's own slices: read them, do not write to them. And the tree hashes leaves
+and inner nodes alike, as zk-kit's does, so a group's root does not say how many leaves made it:
+check a proof against a root your realm computed, as above, not against one handed to it.
 
 ## Making Poseidon affordable
 
@@ -168,9 +175,12 @@ make web-e2e    # the web client in headless Chromium against a local chain
 - `make e2e`: three members join from their own addresses, an account that never joined sends two
   of the votes, a repeated vote and a vote before a poll's start are refused, and the tally is right.
 - `make e2e` also sends the third vote from a throwaway key with the JavaScript signer the web client
-  uses, and checks that a second one is refused in the realm's own words.
+  uses, and checks that a second one is refused in the realm's own words before it is sent, at no
+  cost.
 - `make web-e2e`: the list of groups and polls, identity, join, throwaway wallet, proof in the page,
-  vote sent from the throwaway wallet, tally, no second vote offered, a poll set to start later, the
+  vote sent from the throwaway wallet (its balance read only on request), tally, no second vote
+  offered, a new wallet asked for after a vote, the warning in a small group, a poll set to start
+  later, the
   links that open a new poll, what someone who is not one of a poll's members is told, and the gnoweb
   form link.
 
@@ -179,12 +189,31 @@ CI runs all of it on every push.
 ## Limits
 
 - **Trusted setup.** Proofs are checked with the keys of the Semaphore v4 trusted-setup ceremony.
-- **Sender address.** The chain shows which address sent each Vote. Send from the throwaway wallet
-  (or have someone else send), never from the address you joined with. Votes sent from one throwaway
-  wallet can be linked to each other, though not to a member; fund it from the faucet, not from your
-  own address.
+- **Sender address.** The chain shows which address sent each Vote. Send from a throwaway wallet (or
+  have someone else send), never from the address you joined with, and fund it from the faucet, not
+  from your own address. Use a new throwaway wallet for each poll: votes sent from one wallet are
+  linked to each other, and their sender must be in every one of those polls' member lists, which
+  are public, so polls with different members narrow down who it is. The client asks for a new
+  wallet once one has voted.
+- **One identity, many groups.** The client keeps one identity per browser. Its commitment is public
+  in every group it joins, so those groups, and the addresses that joined them, are linked.
+- **The network sees more than the chain.** The RPC node the client talks to sees the same IP
+  address behind the joining transaction and behind the throwaway wallet, and the proving keys are
+  downloaded from PSE's server when a proof is made. Hush hides the voter from the chain and its
+  readers, not from the node's operator; vote over another network path when that matters. The
+  client reads the throwaway wallet's balance only when asked and when a vote is about to be sent.
+- **Small groups hide little.** A proof hides a voter among the members who could vote. In a poll for
+  a handful of members, or with a single voter, the tally shows the vote; the client warns below
+  five members. That includes the poll you open to try Hush: with the three demo members and you,
+  your vote is the only one.
+- **The identity secret shows past votes.** Whoever holds it can recompute its nullifier for every
+  poll and read the options from the chain, as well as vote with it. It is kept in the browser's
+  storage for the client's address.
+- **A refused vote is not sent.** A refused transaction would still be recorded with its nullifier
+  and option, so the client and the CLI simulate a vote before sending it.
 - **Open groups** are limited to one commitment per address, which does not stop one person with many
-  addresses. Use a closed group when that matters.
+  addresses, and each extra identity also makes the group look bigger than it is. Use a closed group
+  when that matters; its admin is then trusted not to add identities of their own.
 - **No removal.** Groups only grow; a poll's snapshot fixes who may vote in it.
 - **Join times are public.** Joins are transactions, so anyone can see who joined before a poll
   started; the proof still hides which of them voted for what.
