@@ -82,7 +82,10 @@ used[string(n)] = true
 ## Making Poseidon affordable
 
 Semaphore's tree uses Poseidon, which is built from 256-bit modular multiplications. Written in plain
-Gno, one multiplication costs about 770k gas and one hash 672M gas, more than a fifth of a block.
+Gno (Montgomery multiplication on 64-bit limbs, the textbook rounds), one multiplication costs about
+770k gas and one hash 672M gas, more than a fifth of a block. That baseline is in the repository as
+[`poseidon/plain`](gno/p/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/poseidon/plain), a test-only
+package: `gno test -v` there and in `poseidon/v1` prints both numbers.
 Hush never multiplies in Gno code. It uses the native `crypto/modexp` for all the arithmetic:
 
 - the S-box `x^5 mod p` is one `ModExp(x, 5, p)`;
@@ -91,36 +94,57 @@ Hush never multiplies in Gno code. It uses the native `crypto/modexp` for all th
 - a sum is one `ModExp(concat(slots), 1, p)`: each 64-byte slot of a concatenation counts `ρ^k`
   times (`ρ = 2^512 mod p`), so the stored multipliers are divided by `ρ^k` in advance.
 
-With circomlib's sparse partial rounds that is 45.6M gas per hash, 15 times less. The constants are
-generated from circomlibjs by [`tools/gen_poseidon.py`](tools/gen_poseidon.py), which first checks the
-scheme against circomlib's reference permutation.
+With circomlib's sparse partial rounds that is 45.6M gas per hash, 15 times less than the baseline;
+the native arithmetic and the sparse rounds both contribute. The constants are generated from
+circomlibjs by [`tools/gen_poseidon.py`](tools/gen_poseidon.py), which first checks the scheme
+against circomlib's reference permutation.
 
-Gas in real transactions (local chain, gno v1.8.0-rc.1, the Onyx version):
+Gas in real transactions. `make e2e` on a local chain (gno v1.8.0-rc.1, what Onyx ran when Hush was
+deployed) and the demo on Onyx agree to within a few percent:
 
 | Transaction | Gas |
 |---|---:|
-| Join a group (one hash per tree level that changes; at most ⌈log2 n⌉) | ~56M per hash |
-| Open a poll (now, or set to start later) | 7.8M |
-| Vote (verify the proof, record the nullifier) | 31M |
+| Join a group (one hash per tree level that changes; at most ⌈log2 n⌉) | 9M, plus ~48M per hash |
+| Open a poll (now, or set to start later) | 6M to 8M |
+| Vote (verify the proof, record the nullifier) | 30M to 31M |
 
 ## Try it
 
-On the web: open the client, create an identity, join a group from its page, make a throwaway
-wallet and fund it from the faucet, and vote in a poll. A group's page also opens the realm's form
-for a new poll, which can be set to start later so that people can join first. The client makes the proof in the browser
-(about a second; the first time it also downloads the Semaphore keys) and sends it from the
-throwaway wallet. It can also open the realm's form on gnoweb with the arguments filled in, or print
-the gnokey command, for a vote someone else sends.
+A poll is for the members who had joined its group before it started, so the demo polls are closed
+to newcomers by design: the client shows them, and tells you that your identity is not among their
+members. To cast a vote of your own on Onyx, open a poll after you join:
+
+1. Open the [web client](https://sontrh.github.io/hush/) and create an identity. It stays in your
+   browser.
+2. Open the *Gnome Tavern* group from the list and join it: the page gives a gnoweb link, to sign
+   with a wallet, and a gnokey command. You need test GNOT from the [faucet](https://faucet.gno.land):
+   a join takes the fee you set and a storage deposit of 0.6 to 1.5 GNOT.
+3. On the group's page, choose *Open a poll that starts now*, and write a question and its options
+   on the realm's form. (Or one that starts later, so that other people can join first.)
+4. Make a throwaway wallet in the client and fund it from the faucet: about 0.3 GNOT a vote.
+5. Open your poll, pick an option and vote. The client makes the proof in the browser (1 to 5
+   seconds; the first time it also downloads the Semaphore keys) and sends it from the throwaway
+   wallet, so the address that joined never sends a vote.
+
+The client can also open the realm's Vote form on gnoweb with the arguments filled in, or print the
+gnokey command, for a vote that someone else sends.
 
 On the command line:
 
 ```sh
 npm ci
 node client/cli.mjs identity new me.id                  # prints your commitment
-node client/cli.mjs poll 1                              # the poll, its options and tally
-node client/cli.mjs vote me.id 1 0 --key mykey --chainid onyx-1   # prints the gnokey command
+node client/cli.mjs poll 1                              # a poll, its options and tally
+
+# Join the group with that commitment, then open a poll that starts now (it prints the poll's id).
+REALM=gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v2
+ONYX="-gas-fee 200000ugnot -gas-wanted 200000000 -broadcast -chainid onyx-1 -remote https://rpc.onyx.testnets.gno.land:443"
+gnokey maketx call -pkgpath $REALM -func Join -args 1 -args <commitment> $ONYX mykey
+gnokey maketx call -pkgpath $REALM -func CreatePoll -args 1 -args "Tea or coffee?" -args "Tea|Coffee" -args 0 -args 60 $ONYX mykey
+
 node client/cli.mjs burner new spare.key                # a throwaway key; fund it from the faucet
-node client/cli.mjs vote me.id 1 0 --send spare.key     # prove and send from the throwaway key
+node client/cli.mjs vote me.id <poll> 0 --send spare.key   # prove, and send from the throwaway key
+node client/cli.mjs vote me.id <poll> 0 --key otherkey --chainid onyx-1   # or print the gnokey command instead
 ```
 
 ## Tests
@@ -133,17 +157,22 @@ make e2e        # real transactions on a local gnodev chain
 make web-e2e    # the web client in headless Chromium against a local chain
 ```
 
-- Poseidon is checked against circomlibjs on random inputs; the tree against the roots
+- Poseidon is checked against circomlibjs on 80 vectors (every pairing of the edge values 0, 1, 2,
+  p-1, p-2, (p±1)/2 and 2^253, and fixed pseudo-random pairs; CI regenerates them and fails if they
+  differ) and against poseidon-lite on random pairs; the tree against the roots
   `@semaphore-protocol/group` computes after each of 20 insertions; the verifier against real proofs
   from `@semaphore-protocol/core` at depths 1 to 5, and against tampered ones.
 - The realm tests vote with real proofs: a double vote, a proof for another option, another poll or a
   later group root, and a member who joined after the poll started are all refused, for a poll that
   starts at once and for one set to start later.
-- `make e2e`: three members join from their own addresses, an account that never joined sends all
-  three votes, a repeated vote and a vote before a poll's start are refused, and the tally is right.
-- `make e2e` also sends one vote from a throwaway key with the JavaScript signer the web client uses.
-- `make web-e2e`: identity, join, throwaway wallet, proof in the page, vote sent from the throwaway
-  wallet, tally, a poll set to start later, and the gnoweb form link.
+- `make e2e`: three members join from their own addresses, an account that never joined sends two
+  of the votes, a repeated vote and a vote before a poll's start are refused, and the tally is right.
+- `make e2e` also sends the third vote from a throwaway key with the JavaScript signer the web client
+  uses, and checks that a second one is refused in the realm's own words.
+- `make web-e2e`: the list of groups and polls, identity, join, throwaway wallet, proof in the page,
+  vote sent from the throwaway wallet, tally, no second vote offered, a poll set to start later, the
+  links that open a new poll, what someone who is not one of a poll's members is told, and the gnoweb
+  form link.
 
 CI runs all of it on every push.
 
@@ -159,9 +188,14 @@ CI runs all of it on every push.
 - **No removal.** Groups only grow; a poll's snapshot fixes who may vote in it.
 - **Join times are public.** Joins are transactions, so anyone can see who joined before a poll
   started; the proof still hides which of them voted for what.
-- **Cost of joining** on Onyx: about 0.06 GNOT of gas per tree level hashed (at most ⌈log2 n⌉),
-  plus a storage deposit for the new tree nodes and records, 0.6 to 1.5 GNOT for the demo's joins.
-  A vote stores only its nullifier.
+- **Cost** on Onyx. The chain charges the fee a transaction asks for, not the gas it uses, so ask for
+  little more than the table above: about 0.06 GNOT of gas per tree level hashed for a join (at most
+  ⌈log2 n⌉), 0.03 for a vote; the client asks for 0.1 GNOT a vote, to be safe. Storage is a deposit on
+  top: 0.6 to 1.5 GNOT for the demo's joins, 0.1 to 0.2 GNOT for a vote (its nullifier and the tally).
+- **Storage is not yet lean.** The tree package keeps every node of every level, which is most of a
+  join's deposit and grows with the depth; one node per level would do for insertions. The realm
+  keeps its lists of groups and polls in slices, which cost more to update as they grow. Both are
+  for a next version of the package and the realm.
 
 ## Deployment
 
@@ -179,10 +213,11 @@ from v1's links.
 | [`r/g1zjumag…/hush/v1`](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/hush/v1) (first version) | 37M | 33 KB |
 
 The demo on realm v2: the open group *Gnome Tavern*, which three members joined from their own
-addresses (Join used 9M, 57M and 60M gas: no hash for the first member, then one and two levels),
-poll 1, where they voted from throwaway wallets, and poll 2, *What should Hush build next?*, set to
-start on 2026-12-10 at 23:59 UTC for everyone who joins the group before then. Opening each poll
-used 7.8M gas.
+addresses (Join used 9M, 57M and 60M gas: no hash for the first member, one hash for each of the
+next two), poll 1, where they voted from throwaway wallets, and poll 2, *What should Hush build
+next?*, opened on 2026-12-03 to run from 2026-12-10 23:59 UTC to 2026-12-16 23:59 UTC for everyone
+who had joined the group before its start. Opening each poll used 7.8M gas. The three members are
+the author's demo accounts.
 
 ## License
 

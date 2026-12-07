@@ -125,12 +125,28 @@ def main():
             page.goto(site + "#net=local&v=2&poll=2")
             page.wait_for_selector("#starts")
             assert "join the group before it starts: 3 so far" in page.locator("#starts").inner_text()
+            assert "you can vote here once the poll starts" in page.locator("#place").inner_text()
             assert page.locator("#prove").count() == 0
             page.goto(site + "#net=local&v=2&group=1")
             page.wait_for_selector("#view h3")
             assert "Tea or coffee? (starts " in page.locator("#view ul").inner_text()
+            # A member is told so, and can open a poll that starts now or one that starts later.
+            assert page.locator("#joined").count() == 1, "the group page does not know its member"
+            assert page.get_by_text("Join on gnoweb").count() == 0
+            new_polls = [a.get_attribute("href") for a in page.locator("#new-poll a").all()]
+            assert "func=CreatePoll&groupID=1&startsIn=0&" in new_polls[0], new_polls
+            assert "startsIn=1440&" in new_polls[1], new_polls
             if shots:
                 page.screenshot(path=str(shots / "group-polls.png"), full_page=True)
+
+            # The landing page lists the realm's groups and polls.
+            page.goto(site + "#net=local")
+            page.wait_for_selector("#polls")
+            assert "Gnome Tavern (3 members, open to anyone)" in page.locator("#groups").inner_text()
+            listed = page.locator("#polls").inner_text()
+            assert "Pizza or pho? (open)" in listed and "Tea or coffee? (starts " in listed, listed
+            if shots:
+                page.screenshot(path=str(shots / "home.png"), full_page=True)
 
             page.goto(site + "#net=local&v=2&poll=1")
             # A throwaway wallet, funded by someone else (the faucet on a testnet), sends the vote.
@@ -156,11 +172,15 @@ def main():
             sent = page.locator("#sent").inner_text()
             print(sent)
             assert page.locator("#sent .ok").count() == 1, sent
+            # The page draws the new tally, keeps the confirmation, and offers no second vote.
+            page.wait_for_selector("#counted")
+            assert "Vote counted (transaction " in page.locator("#counted").inner_text()
 
             page.reload()
             page.wait_for_selector("table")
             rows = page.locator("table tr").all_inner_texts()
             assert rows[1].split("\t")[:2] == ["Pho", "1"], rows
+            assert page.locator("#voted").count() == 1 and page.locator("#prove").count() == 0
             if shots:
                 page.screenshot(path=str(shots / "tally.png"), full_page=True)
 
@@ -171,6 +191,20 @@ def main():
             assert vote["nullifier"] in body, "the gnoweb form does not carry the nullifier"
             if shots:
                 page.screenshot(path=str(shots / "gnoweb-vote.png"), full_page=True)
+
+            # Someone who is not one of the poll's members is told so before any proof is tried.
+            other = browser.new_context().new_page()
+            other.goto(site + "#net=local&v=2&poll=1")
+            other.get_by_text("Create an identity").click()
+            other.wait_for_selector("#outside")
+            assert "join it, and open a poll that starts now" in other.locator("#outside").inner_text()
+            assert other.locator("#prove").count() == 0
+            if shots:
+                other.screenshot(path=str(shots / "outside.png"), full_page=True)
+            # A link for a realm version the client does not know says so.
+            other.goto(site + "#net=local&v=9&poll=1")
+            other.wait_for_selector("#view .error")
+            assert "does not know" in other.locator("#view .error").inner_text()
             browser.close()
         print("web e2e: all checks passed")
     finally:

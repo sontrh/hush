@@ -21,9 +21,13 @@ export async function abciQuery(rpc, path, data) {
 	const body = await res.json()
 	if (body.error) throw new Error(`${path}: ${body.error.message} ${body.error.data || ""}`)
 	const r = body.result.response.ResponseBase
-	if (r.Error) throw new Error(`${path}: ${r.Log || JSON.stringify(r.Error)}`)
+	// The realm's own words ("no such poll") are in Error.value; Log is a stack trace.
+	if (r.Error) throw new Error(r.Error.value || refusal(r.Log) || `${path}: ${JSON.stringify(r.Error)}`)
 	return r.Data ? unb64(r.Data) : ""
 }
+
+// refusal returns the realm's own words for a refused call, from the chain's log, or "".
+export const refusal = (log) => (String(log || "").match(/VM panic: ([^\n]*)/) || ["", ""])[1].trim()
 
 // qevalString evaluates a call that returns a string in the realm, read-only, and returns the string.
 export async function qevalString(rpc, realm, expr) {
@@ -31,6 +35,14 @@ export async function qevalString(rpc, realm, expr) {
 	const m = out.match(/^\("([\s\S]*)" string\)\s*$/)
 	if (!m) throw new Error(`unexpected qeval result: ${out.slice(0, 200)}`)
 	return JSON.parse(`"${m[1]}"`)
+}
+
+// qevalInt evaluates a call that returns an int in the realm, read-only.
+export async function qevalInt(rpc, realm, expr) {
+	const out = await abciQuery(rpc, "vm/qeval", `${realm}.${expr}`)
+	const m = out.match(/^\((\d+) int\)\s*$/)
+	if (!m) throw new Error(`unexpected qeval result: ${out.slice(0, 200)}`)
+	return Number(m[1])
 }
 
 export const pollInfo = async (rpc, realm, id) => JSON.parse(await qevalString(rpc, realm, `PollJSON(${id})`))
@@ -102,10 +114,13 @@ export async function balanceOf(rpc, address) {
 	return m ? Number(m[1]) : 0
 }
 
-// sendCall signs a call to the realm with wallet and waits for it to be committed. It throws with
-// the chain's message if the call fails.
+// sendCall signs a call to the realm with wallet and waits for it to be committed. If the realm
+// refuses the call, it throws with the realm's reason ("already voted", "the poll is closed").
 export async function sendCall(wallet, realm, func, args, gas = 100_000_000) {
-	const res = await wallet.callMethod(realm, func, args, TransactionEndpoint.BROADCAST_TX_COMMIT, undefined, undefined,
-		{ gas_wanted: BigInt(gas), gas_fee: `${Math.ceil(gas / 1000)}ugnot` })
-	return res
+	try {
+		return await wallet.callMethod(realm, func, args, TransactionEndpoint.BROADCAST_TX_COMMIT, undefined, undefined,
+			{ gas_wanted: BigInt(gas), gas_fee: `${Math.ceil(gas / 1000)}ugnot` })
+	} catch (e) {
+		throw new Error(refusal(e.log) || e.message)
+	}
 }

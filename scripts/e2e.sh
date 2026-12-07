@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # End-to-end run on a local gnodev chain: three members join an open group with their own
-# addresses, a poll opens, each member makes a Semaphore proof with the command-line client, and
-# one unrelated account sends all three votes. A repeated vote, and a vote in a poll set to start
-# later, must be refused, and the tally must be right. Prints the gas of each step.
+# addresses, a poll opens, each member makes a Semaphore proof with the command-line client, an
+# unrelated account sends two of the votes and a throwaway key sends the third. A repeated vote,
+# and a vote in a poll set to start later, must be refused, and the tally must be right. Prints
+# the gas of each step.
 #
 # Needs gno, gnodev and gnokey on PATH, and node with the dependencies installed (npm ci).
 set -euo pipefail
@@ -96,6 +97,8 @@ check "m2 votes" "$(call test1 100000000 Vote Vote "$P" "$O" "$N" "$PTS")" "OK!"
 burner="$(hush burner new "$WORK/m3.burner")"
 tx test1 2000000 send -to "$burner" -send 200000000ugnot >/dev/null
 check "m3 votes from a throwaway key" "$(hush vote "$WORK/m3.id" 1 2 --send "$WORK/m3.burner" 2>&1)" "sent from $burner"
+check "a second vote is refused in the realm's words" "$(hush vote "$WORK/m3.id" 1 2 --send "$WORK/m3.burner" 2>&1)" "hush: this identity has already voted in this poll"
+check "a poll that does not exist is named plainly" "$(hush poll 99 2>&1)" "hush: no such poll"
 check "the tally is 0 / 2 / 1" "$(hush poll 1)" '"tally": [
     0,
     2,
